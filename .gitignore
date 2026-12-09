@@ -52,3 +52,6 @@ yarn-error.*
 .DS_Store
 Thumbs.db
 # Deliberately do not ignore native source or SQL migrations.
+/infra/postgres-e5*/data/
+/evidence/e5a/db-backups/*.dump
+/evidence/e5a/db-backups/*.backup

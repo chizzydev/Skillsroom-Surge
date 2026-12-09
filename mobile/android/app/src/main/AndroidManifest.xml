@@ -11,7 +11,7 @@
       <data android:scheme="https"/>
     </intent>
   </queries>
-  <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+  <application android:name=".MainApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
     <meta-data android:name="EXDevMenuIsOnboardingFinished" android:value="true"/>
     <meta-data android:name="EXDevMenuShowsAtLaunch" android:value="false"/>
     <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>
@@ -27,8 +27,8 @@
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
-        <data android:scheme="skillsroom-surge-e0"/>
-        <data android:scheme="exp+skillsroom-surge-e0"/>
+        <data android:scheme="skillsroom-surge"/>
+        <data android:scheme="exp+skillsroom-surge"/>
       </intent-filter>
     </activity>
   </application>

@@ -1,3 +1,5 @@
+import '@/features/witness/witness-store'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AppIdentity } from '@wallet-ui/react-native-kit'
 import { MobileWalletProvider } from '@wallet-ui/react-native-kit'
@@ -10,7 +12,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Skillsroom Surge', uri: 'skillsroom-surge-e0://app' }
+const identity: AppIdentity = { name: 'Skillsroom Surge', uri: 'skillsroom-surge://app' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 

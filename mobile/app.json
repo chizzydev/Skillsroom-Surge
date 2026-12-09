@@ -10,8 +10,10 @@
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"
       ],
-      "package": "com.chizzydev.skillsroomsurgee0",
-      "predictiveBackGestureEnabled": false
+      "package": "com.skillsroom.surge",
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "usesCleartextTraffic": false
     },
     "experiments": {
       "reactCompiler": true,
@@ -45,8 +47,8 @@
       "expo-status-bar",
       "expo-font"
     ],
-    "scheme": "skillsroom-surge-e0",
-    "slug": "skillsroom-surge-e0",
+    "scheme": "skillsroom-surge",
+    "slug": "skillsroom-surge",
     "userInterfaceStyle": "automatic",
     "web": {
       "favicon": "./assets/images/favicon.png",

@@ -81,15 +81,50 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// Only the host runner supplies release credentials. No debug signing fallback.
+def surgeReleaseSigning = [
+    storeFile: System.getenv('SURGE_RELEASE_STORE_FILE'),
+    storePassword: System.getenv('SURGE_RELEASE_STORE_PASSWORD'),
+    keyAlias: System.getenv('SURGE_RELEASE_KEY_ALIAS'),
+    keyPassword: System.getenv('SURGE_RELEASE_KEY_PASSWORD')
+]
+def surgeSigningEnvNames = [
+    storeFile: 'SURGE_RELEASE_STORE_FILE',
+    storePassword: 'SURGE_RELEASE_STORE_PASSWORD',
+    keyAlias: 'SURGE_RELEASE_KEY_ALIAS',
+    keyPassword: 'SURGE_RELEASE_KEY_PASSWORD'
+]
+def validateSurgeReleaseSigning = tasks.register('validateSurgeReleaseSigning') {
+    doLast {
+        def missing = surgeReleaseSigning.findAll { key, value -> value == null || value.trim().isEmpty() }
+        if (!missing.isEmpty()) {
+            throw new GradleException('Release signing requires: ' + missing.keySet().collect { surgeSigningEnvNames[it] }.join(', '))
+        }
+        def releaseStore = file(surgeReleaseSigning.storeFile)
+        if (!releaseStore.isFile()) {
+            throw new GradleException('SURGE_RELEASE_STORE_FILE must identify an existing host-supplied keystore.')
+        }
+        if (releaseStore.name.equalsIgnoreCase('debug.keystore') || surgeReleaseSigning.keyAlias.equalsIgnoreCase('androiddebugkey')) {
+            throw new GradleException('Android debug signing credentials are forbidden for release.')
+        }
+    }
+}
+// Includes aggregate/abbreviated release invocations and Expo release bundling.
+tasks.configureEach { task ->
+    if (task.name.toLowerCase(java.util.Locale.ROOT).contains('release') && task.name != 'validateSurgeReleaseSigning') {
+        task.dependsOn(validateSurgeReleaseSigning)
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
 
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.chizzydev.skillsroomsurgee0'
+    namespace 'com.skillsroom.surge'
     defaultConfig {
-        applicationId 'com.chizzydev.skillsroomsurgee0'
+        applicationId 'com.skillsroom.surge'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
@@ -104,15 +139,23 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (surgeReleaseSigning.values().every { it != null && !it.trim().isEmpty() }) {
+                storeFile file(surgeReleaseSigning.storeFile)
+                storePassword surgeReleaseSigning.storePassword
+                keyAlias surgeReleaseSigning.keyAlias
+                keyPassword surgeReleaseSigning.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            applicationIdSuffix '.dev'
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            debuggable false
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

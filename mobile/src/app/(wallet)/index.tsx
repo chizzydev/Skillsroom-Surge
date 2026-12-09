@@ -1,5 +1,5 @@
-import { SurgeE0Screen } from '@/features/surge/surge-e0-screen'
+import { ChampionshipShell } from '@/features/surge/championship-shell'
 
-export default function Wallet() {
-  return <SurgeE0Screen />
+export default function Home() {
+  return <ChampionshipShell />
 }

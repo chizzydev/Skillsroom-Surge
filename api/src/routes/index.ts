@@ -1,0 +1,47 @@
+import type { Express } from "express";
+import { adminAnalyticsRouter, analyticsRouter } from "./analytics.js";
+import { adminFundingRouter } from "./adminFunding.js";
+import { adminLaddersRouter } from "./adminLadders.js";
+import { adminResultsRouter } from "./adminResults.js";
+import { adminRiskRouter } from "./adminRisk.js";
+import { adminSettlementsRouter } from "./adminSettlements.js";
+import { adminTeamRouter } from "./adminTeam.js";
+import { adminWalletRouter } from "./adminWallet.js";
+import { authRouter } from "./auth.js";
+import { communityRouter } from "./community.js";
+import { evidenceAuditRouter } from "./evidenceAudit.js";
+import { gamesRouter } from "./games.js";
+import { healthRouter } from "./health.js";
+import { matchRoomsRouter } from "./matchRooms.js";
+import { metricsRouter } from "./metrics.js";
+import { playerRouter } from "./player.js";
+import { profilesRouter } from "./profiles.js";
+import { streamingAccountsRouter } from "./streamingAccounts.js";
+import { surgeRouter } from "./surge.js";
+import { tournamentsRouter } from "./tournaments.js";
+import { walletRouter } from "./wallet.js";
+
+export function registerRoutes(app: Express) {
+  app.use("/health", healthRouter);
+  app.use("/metrics", metricsRouter);
+  app.use("/analytics", analyticsRouter);
+  app.use("/auth", authRouter);
+  app.use("/community", communityRouter);
+  app.use("/evidence", evidenceAuditRouter);
+  app.use("/games", gamesRouter);
+  app.use("/match-rooms", matchRoomsRouter);
+  app.use("/player", playerRouter);
+  app.use("/profiles", profilesRouter);
+  app.use("/streaming", streamingAccountsRouter);
+  app.use("/surge", surgeRouter);
+  app.use("/tournaments", tournamentsRouter);
+  app.use("/wallet", walletRouter);
+  app.use("/admin/funding", adminFundingRouter);
+  app.use("/admin/analytics", adminAnalyticsRouter);
+  app.use("/admin/ladders", adminLaddersRouter);
+  app.use("/admin/results", adminResultsRouter);
+  app.use("/admin/settlements", adminSettlementsRouter);
+  app.use("/admin/team", adminTeamRouter);
+  app.use("/admin/risk", adminRiskRouter);
+  app.use("/admin/wallet", adminWalletRouter);
+}

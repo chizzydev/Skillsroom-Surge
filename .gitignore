@@ -1,0 +1,54 @@
+# Secrets: never stage runtime credentials or signer material
+.env*
+**/.env*
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+**/reward-wallet.json
+**/*payer*.json
+**/*secret*.json
+**/credentials.json
+**/google-services.json
+**/local.properties
+# Dependencies, caches, native and compiled outputs
+node_modules/
+.expo/
+.gradle/
+.cxx/
+.kotlin/
+.cache/
+.metro-cache/
+build/
+dist/
+coverage/
+web-build/
+Pods/
+DerivedData/
+*.tsbuildinfo
+*.hprof
+# Local private evidence and consistent DB backups remain outside Git
+evidence/e5a/db-backups/
+evidence/**/private/
+*.dump
+*.backup
+*.sql.gz
+*.apk
+*.aab
+# Logs and transient runtime data
+logs/
+*.log
+*.log.*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.pid
+*.pid.lock
+*.tmp
+.DS_Store
+Thumbs.db
+# Deliberately do not ignore native source or SQL migrations.

@@ -1,0 +1,16 @@
+import { Router } from "express";
+import { surgeController } from "../controllers/surgeController.js";
+import { requireAuth } from "../middleware/requireAuth.js";
+import { validateRequest } from "../middleware/validateRequest.js";
+import { asyncHandler } from "../utils/asyncHandler.js";
+import { createSurgeReadyWindowSchema, surgeChallengeParamsSchema, surgeOfferParamsSchema, surgeRewardEntitlementParamsSchema, surgeRewardPayoutSchema } from "../validators/surgeValidator.js";
+export const surgeRouter=Router();
+surgeRouter.get("/me",requireAuth,asyncHandler(surgeController.me));
+surgeRouter.post("/ready",requireAuth,validateRequest({body:createSurgeReadyWindowSchema}),asyncHandler(surgeController.setReady));
+surgeRouter.post("/ready/cancel",requireAuth,asyncHandler(surgeController.cancelReady));
+surgeRouter.post("/challenges/:challengeId/dispatch",requireAuth,validateRequest({params:surgeChallengeParamsSchema}),asyncHandler(surgeController.dispatchChallenge));
+surgeRouter.post("/offers/:offerId/view",requireAuth,validateRequest({params:surgeOfferParamsSchema}),asyncHandler(surgeController.viewOffer));
+surgeRouter.post("/offers/:offerId/reject",requireAuth,validateRequest({params:surgeOfferParamsSchema}),asyncHandler(surgeController.rejectOffer));
+surgeRouter.post("/offers/:offerId/accept",requireAuth,validateRequest({params:surgeOfferParamsSchema}),asyncHandler(surgeController.acceptOffer));
+surgeRouter.post("/reward-entitlements/:entitlementId/quote",requireAuth,validateRequest({params:surgeRewardEntitlementParamsSchema}),asyncHandler(surgeController.quoteReward));
+surgeRouter.post("/reward-entitlements/:entitlementId/payout",requireAuth,validateRequest({params:surgeRewardEntitlementParamsSchema,body:surgeRewardPayoutSchema}),asyncHandler(surgeController.payoutReward));

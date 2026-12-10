@@ -383,6 +383,20 @@ export function SurgeScreen() {
           </Text>
         </SurfaceCard>
       ) : null}
+      {demands
+        .filter((demand) => demand.status === 'matched')
+        .map((demand) => (
+          <SurfaceCard key={demand.id}>
+            <Text style={styles.title}>Opponent found</Text>
+            <Text selectable style={styles.offerTitle}>
+              Room {demand.room_code}
+            </Text>
+            <Text style={styles.copy}>
+              Your challenge has an opponent. Result proof and resolution are still required before any reward can
+              qualify.
+            </Text>
+          </SurfaceCard>
+        ))}
 
       <SurfaceCard>
         <View style={styles.sectionTitleRow}>

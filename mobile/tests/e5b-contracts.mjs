@@ -131,16 +131,32 @@ export async function runContracts(state, mobile) {
     assert.match(properties, /^hermesEnabled=true$/m)
   })
   const layout = await read('src/app/_layout.tsx')
-  const home = await read('src/app/(wallet)/index.tsx')
   const shell = await read('src/features/surge/championship-shell.tsx')
   const awaitedWalletLayout = await read('src/app/(wallet)/_layout.tsx')
-  const entries = await readdir(path.join(mobile, 'src/app'))
-  check('normal navigation has no witness link or template tooling', () => {
-    assert.deepEqual(entries.sort(), ['(wallet)', '_layout.tsx', 'e5b-witness.tsx'].sort())
-    assert(!/Tabs|name="tools"|name="settings"/.test(layout))
-    assert.match(home, /ChampionshipShell/)
-    assert(!/href|router|e5b-witness|SurgeE0Screen/.test(home + shell))
+  const witnessRoute = await read('src/app/e5b-witness.tsx')
+  const collectNormalRouteText = async relative => {
+    const dirEntries = await readdir(path.join(mobile, relative), { withFileTypes: true })
+    let text = ''
+    for (const entry of dirEntries) {
+      const child = path.join(relative, entry.name)
+      if (entry.isDirectory()) text += await collectNormalRouteText(child)
+      else if (/\.(?:ts|tsx|js|jsx)$/.test(entry.name) && child.replaceAll('\\', '/') !== 'src/app/e5b-witness.tsx') {
+        text += '\n' + await read(child)
+      }
+    }
+    return text
+  }
+  const normalNavigation = await collectNormalRouteText('src/app')
+  check('normal navigation exposes only the hidden E5B route registration', () => {
+    assert.match(witnessRoute, /WitnessScreen/)
+    const hiddenRegistration = `<Stack.Screen name="e5b-witness" />`
+    const hiddenRegistrationCount = normalNavigation.split(hiddenRegistration).length - 1
+    assert.equal(hiddenRegistrationCount, 1)
+    const normalWithoutHiddenRegistration = normalNavigation.replace(hiddenRegistration, '')
+    assert(!/e5b-witness|WitnessScreen|ChampionshipShell/.test(normalWithoutHiddenRegistration))
     assert(!/headerRight|ClusterUiSelect/.test(awaitedWalletLayout))
+    assert(!/href|router|e5b-witness|SurgeE0Screen/.test(shell))
+    assert.match(layout, /AppProviders/)
   })
   const screen = await read('src/features/witness/witness-screen.tsx')
   const store = await read('src/features/witness/witness-store.ts')

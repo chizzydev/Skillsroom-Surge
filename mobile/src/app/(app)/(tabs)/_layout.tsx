@@ -3,8 +3,8 @@ import { MessageCircle, Trophy, UserRound, Wallet, House, Swords, Target } from 
 import { useEffect } from "react";
 import { useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { trackAnalyticsEvent } from "../../../src/api/analytics";
-import { colors } from "../../../src/constants/theme";
+import { trackAnalyticsEvent } from "../../../api/analytics";
+import { colors } from "../../../constants/theme";
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();

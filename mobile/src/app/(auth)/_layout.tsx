@@ -1,6 +1,6 @@
 import { Redirect, Stack } from "expo-router";
-import { SessionBootstrapScreen } from "../../src/features/auth/screens/SessionBootstrapScreen";
-import { useAuthStore } from "../../src/store/auth-store";
+import { SessionBootstrapScreen } from "../../features/auth/screens/SessionBootstrapScreen";
+import { useAuthStore } from "../../store/auth-store";
 
 export default function AuthLayout() {
   const isBootstrapping = useAuthStore((state) => state.isBootstrapping);

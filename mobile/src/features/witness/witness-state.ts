@@ -109,11 +109,20 @@ export function witnessTokens(state: WitnessState): string[] {
   ]
 }
 
-// MWA returns the original message followed by its 64-byte Ed25519 signature.
+// MWA specifies message || 64-byte Ed25519 signature. Some compatible wallet paths return
+// the bare 64-byte signature. Accept either representation, then require the caller to
+// cryptographically verify the extracted signature against the exact witness message.
 export function extractWitnessSignature(signedPayload: Uint8Array, message: Uint8Array): Uint8Array {
-  if (!(signedPayload instanceof Uint8Array) || signedPayload.length !== message.length + 64 ||
-      !message.every((byte, index) => signedPayload[index] === byte)) {
+  if (!(signedPayload instanceof Uint8Array)) {
     throw new Error('Wallet returned an invalid signed payload or changed the witness message.')
   }
-  return signedPayload.slice(message.length)
+
+  if (signedPayload.length === 64) return signedPayload.slice()
+
+  if (signedPayload.length === message.length + 64 &&
+      message.every((byte, index) => signedPayload[index] === byte)) {
+    return signedPayload.slice(message.length)
+  }
+
+  throw new Error('Wallet returned an invalid signed payload or changed the witness message.')
 }

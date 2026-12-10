@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronRight, Clock3, ExternalLink, MessageCircle, Plus, ShieldCheck, Swords, Trophy, Wallet } from "lucide-react-native";
 import { useEffect, useState } from "react";
+import { router } from "expo-router";
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { trackAnalyticsEvent } from "../../../api/analytics";
 import { listChannels, listDmRequests } from "../../../api/chat";
@@ -197,7 +198,7 @@ export function HomeScreen() {
         <View style={styles.heroActions}>
 
 
-          <View style={styles.heroAction}><Badge tone="green">Ready now</Badge></View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Surge Ready Now" onPress={() => router.push("/(app)/surge")} style={styles.heroAction}><Badge tone="green">Ready now</Badge></Pressable>
         </View>
         <View style={styles.joinCodePanel}>
           <Text style={styles.joinCodeLabel}>Join room code</Text>

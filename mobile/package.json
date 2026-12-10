@@ -6,6 +6,7 @@
     "build": "tsc --noEmit && npm run android:build",
     "ci": "tsc --noEmit && npm run lint:check && npm run format:check && npm run android:build",
     "dev": "expo start --clear --dev-client --reset-cache",
+    "dev:device": "expo start --dev-client --localhost --port 8081 --no-dev --minify",
     "doctor": "npx -y expo-doctor@latest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -14,7 +15,8 @@
     "lint:check": "expo lint",
     "start": "expo start",
     "web": "expo start --web",
-    "test:e5b": "node --experimental-strip-types tests/run-e5b.mjs"
+    "test:e5b": "node --experimental-strip-types tests/run-e5b.mjs",
+    "test:surge": "node --experimental-strip-types tests/surge-integration.mjs"
   },
   "displayName": "Skillsroom Surge",
   "description": "Skillsroom Surge championship mobile shell",

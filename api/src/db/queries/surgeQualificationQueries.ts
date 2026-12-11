@@ -1,5 +1,6 @@
 import { dbPool } from "../../config/db.js";
 import type { Queryable } from "../dbTypes.js";
+import { lockQualificationForDecision } from "../../services/surgeEconomicLock.js";
 
 export type SurgeParticipationQualificationStatus = "pending" | "qualified" | "blocked" | "revoked";
 export type SurgeParticipationQualificationSource =
@@ -40,7 +41,7 @@ export type SurgeParticipationQualificationCard = SurgeParticipationQualificatio
 export const surgeQualificationQueries = {
   ensurePendingForClaim: async (
     input: { matchRoomId: string; resultClaimId: string },
-    db: Queryable
+    db: Queryable,
   ): Promise<SurgeParticipationQualification | null> => {
     const result = await db.query<SurgeParticipationQualification>(
       `INSERT INTO surge_participation_qualifications (
@@ -73,50 +74,30 @@ export const surgeQualificationQueries = {
          AND so.status = 'accepted'
        ORDER BY so.accepted_at DESC NULLS LAST, so.updated_at DESC
        LIMIT 1
-       ON CONFLICT (surge_offer_id) DO UPDATE SET
-         result_claim_id = EXCLUDED.result_claim_id,
-         status = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.status
-           ELSE 'pending'
-         END,
-         qualification_source = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.qualification_source
-           ELSE 'result_claim_pending'
-         END,
-         qualified_at = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.qualified_at
-           ELSE NULL
-         END,
-         blocked_at = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.blocked_at
-           ELSE NULL
-         END,
-         revoked_at = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.revoked_at
-           ELSE NULL
-         END,
-         resolved_by_user_id = CASE
-           WHEN surge_participation_qualifications.status = 'qualified'
-             THEN surge_participation_qualifications.resolved_by_user_id
-           ELSE NULL
-         END,
-         metadata = surge_participation_qualifications.metadata || EXCLUDED.metadata,
-         updated_at = NOW()
+       ON CONFLICT (surge_offer_id) DO NOTHING
        RETURNING *`,
-      [input.matchRoomId, input.resultClaimId]
+      [input.matchRoomId, input.resultClaimId],
     );
-    return result.rows[0] ?? null;
+    if (result.rows[0]) return result.rows[0];
+    return (
+      (
+        await db.query<SurgeParticipationQualification>(
+          "SELECT * FROM surge_participation_qualifications WHERE match_room_id=$1 ORDER BY created_at LIMIT 1",
+          [input.matchRoomId],
+        )
+      ).rows[0] ?? null
+    );
   },
 
   markQualified: async (
-    input: { resultClaimId: string; source: "opponent_agreement" | "adjudication"; actorUserId: string },
-    db: Queryable
+    input: {
+      resultClaimId: string;
+      source: "opponent_agreement" | "adjudication";
+      actorUserId: string;
+    },
+    db: Queryable,
   ): Promise<SurgeParticipationQualification | null> => {
+    await lockQualificationForDecision(input.resultClaimId, db);
     const result = await db.query<SurgeParticipationQualification>(
       `UPDATE surge_participation_qualifications
        SET status = 'qualified',
@@ -128,17 +109,27 @@ export const surgeQualificationQueries = {
            metadata = metadata || jsonb_build_object('qualified_from_result_claim_id', $1),
            updated_at = NOW()
        WHERE result_claim_id = $1
-         AND status <> 'qualified'
+         AND (status='pending' OR (status='blocked' AND $2='adjudication'))
        RETURNING *`,
-      [input.resultClaimId, input.source, input.actorUserId]
+      [input.resultClaimId, input.source, input.actorUserId],
     );
-    return result.rows[0] ?? null;
+    return (
+      result.rows[0] ??
+      (
+        await db.query<SurgeParticipationQualification>(
+          "SELECT * FROM surge_participation_qualifications WHERE result_claim_id=$1 AND status='qualified'",
+          [input.resultClaimId],
+        )
+      ).rows[0] ??
+      null
+    );
   },
 
   markBlocked: async (
     input: { resultClaimId: string; actorUserId: string },
-    db: Queryable
+    db: Queryable,
   ): Promise<SurgeParticipationQualification | null> => {
+    await lockQualificationForDecision(input.resultClaimId, db);
     const result = await db.query<SurgeParticipationQualification>(
       `UPDATE surge_participation_qualifications
        SET status = 'blocked',
@@ -149,9 +140,9 @@ export const surgeQualificationQueries = {
            metadata = metadata || jsonb_build_object('blocked_from_result_claim_id', $1),
            updated_at = NOW()
        WHERE result_claim_id = $1
-         AND status <> 'blocked'
+         AND status NOT IN ('blocked','revoked')
        RETURNING *`,
-      [input.resultClaimId, input.actorUserId]
+      [input.resultClaimId, input.actorUserId],
     );
     return result.rows[0] ?? null;
   },
@@ -162,8 +153,9 @@ export const surgeQualificationQueries = {
       source: "result_rejected" | "match_voided";
       actorUserId: string;
     },
-    db: Queryable
+    db: Queryable,
   ): Promise<SurgeParticipationQualification | null> => {
+    await lockQualificationForDecision(input.resultClaimId, db);
     const result = await db.query<SurgeParticipationQualification>(
       `UPDATE surge_participation_qualifications
        SET status = 'revoked',
@@ -175,15 +167,12 @@ export const surgeQualificationQueries = {
        WHERE result_claim_id = $1
          AND status <> 'revoked'
        RETURNING *`,
-      [input.resultClaimId, input.source, input.actorUserId]
+      [input.resultClaimId, input.source, input.actorUserId],
     );
     return result.rows[0] ?? null;
   },
 
-  listForUser: async (
-    userId: string,
-    db: Queryable = dbPool
-  ): Promise<SurgeParticipationQualificationCard[]> => {
+  listForUser: async (userId: string, db: Queryable = dbPool): Promise<SurgeParticipationQualificationCard[]> => {
     const result = await db.query<SurgeParticipationQualificationCard>(
       `SELECT spq.*,
               mr.room_code,
@@ -200,8 +189,8 @@ export const surgeQualificationQueries = {
        WHERE spq.recipient_user_id = $1
        ORDER BY spq.updated_at DESC
        LIMIT 20`,
-      [userId]
+      [userId],
     );
     return result.rows;
-  }
+  },
 };

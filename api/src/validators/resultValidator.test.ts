@@ -3,12 +3,31 @@ import {
   requestMoreResultProofSchema,
   respondToResultClaimSchema,
   respondToResultProofRequestSchema,
-  submitResultClaimSchema
+  submitResultClaimSchema,
 } from "./resultValidator.js";
 
 const evidenceFileUrl = "/api/evidence-files/evidence-v1_room123_user456_11111111-1111-4111-8111-111111111111.png";
 
 describe("resultValidator", () => {
+  it.each(["link", "video", "note"])("rejects %s-only result proof without an image", (type) => {
+    expect(() =>
+      submitResultClaimSchema.parse({
+        claimed_winner_participant_id: "00000000-0000-4000-8000-000000000001",
+        evidence: [{ evidence_type: type, uri: "https://example.invalid/proof", title: "Extra proof" }],
+      }),
+    ).toThrow("Upload at least one image");
+  });
+  it("accepts image proof with an optional additional link and no score", () => {
+    const result = submitResultClaimSchema.parse({
+      claimed_winner_participant_id: "00000000-0000-4000-8000-000000000001",
+      evidence: [
+        { evidence_type: "screenshot", uri: evidenceFileUrl },
+        { evidence_type: "link", uri: "https://example.invalid/extra" },
+      ],
+    });
+    expect(result.score_summary).toBeUndefined();
+    expect(result.evidence).toHaveLength(2);
+  });
   it("accepts a result claim with screenshot evidence", () => {
     const parsed = submitResultClaimSchema.parse({
       claimed_winner_participant_id: "00000000-0000-4000-8000-000000000001",
@@ -17,9 +36,9 @@ describe("resultValidator", () => {
         {
           evidence_type: "screenshot",
           uri: evidenceFileUrl,
-          title: "Final scoreboard"
-        }
-      ]
+          title: "Final scoreboard",
+        },
+      ],
     });
 
     expect(parsed.score_summary).toBe("2-1");
@@ -32,9 +51,9 @@ describe("resultValidator", () => {
         {
           evidence_type: "screenshot",
           uri: evidenceFileUrl,
-          title: "Final scoreboard"
-        }
-      ]
+          title: "Final scoreboard",
+        },
+      ],
     });
 
     expect(parsed.score_summary).toBeUndefined();
@@ -49,10 +68,10 @@ describe("resultValidator", () => {
           {
             evidence_type: "screenshot",
             uri: "/api/evidence-files/scoreboard.png",
-            title: "Final scoreboard"
-          }
-        ]
-      })
+            title: "Final scoreboard",
+          },
+        ],
+      }),
     ).toThrow();
   });
 
@@ -61,8 +80,8 @@ describe("resultValidator", () => {
       submitResultClaimSchema.parse({
         claimed_winner_participant_id: "00000000-0000-4000-8000-000000000001",
         score_summary: "2-1",
-        evidence: [{ evidence_type: "video", title: "Replay" }]
-      })
+        evidence: [{ evidence_type: "video", title: "Replay" }],
+      }),
     ).toThrow();
   });
 
@@ -70,7 +89,7 @@ describe("resultValidator", () => {
     const parsed = respondToResultClaimSchema.parse({
       response: "dispute",
       note: "Scoreboard does not show the full final round.",
-      evidence: [{ evidence_type: "note", title: "Issue", notes: "Missing final kill screen." }]
+      evidence: [{ evidence_type: "note", title: "Issue", notes: "Missing final kill screen." }],
     });
 
     expect(parsed.response).toBe("dispute");
@@ -79,7 +98,7 @@ describe("resultValidator", () => {
   it("accepts a clear admin request for more result proof", () => {
     const parsed = requestMoreResultProofSchema.parse({
       target: "both",
-      message: "Upload the final scoreboard with both player names visible."
+      message: "Upload the final scoreboard with both player names visible.",
     });
 
     expect(parsed.target).toBe("both");
@@ -90,7 +109,7 @@ describe("resultValidator", () => {
 
     const parsed = respondToResultProofRequestSchema.parse({
       note: "Final scoreboard attached.",
-      evidence: [{ evidence_type: "screenshot", uri: evidenceFileUrl, title: "Requested scoreboard" }]
+      evidence: [{ evidence_type: "screenshot", uri: evidenceFileUrl, title: "Requested scoreboard" }],
     });
 
     expect(parsed.evidence).toHaveLength(1);

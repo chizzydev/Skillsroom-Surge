@@ -17,7 +17,7 @@ import type {
   PayoutStatus,
   PlayerPayoutProfile,
   RefundStatus,
-  SettlementStatus
+  SettlementStatus,
 } from "../types/domain.js";
 import { AppError } from "../utils/AppError.js";
 import { logger } from "../utils/logger.js";
@@ -82,7 +82,11 @@ type DatabaseLikeError = Error & {
 function settlementStageError(code: string, stage: string, error: unknown) {
   const dbError = error as DatabaseLikeError | null;
   const suffix = dbError?.code ? ` (${dbError.code})` : "";
-  return new AppError(`${code} failed while ${stage}${suffix}.`, 500, code === "PAYOUT_COMPLETION_FAILED" ? code : "REFUND_COMPLETION_FAILED");
+  return new AppError(
+    `${code} failed while ${stage}${suffix}.`,
+    500,
+    code === "PAYOUT_COMPLETION_FAILED" ? code : "REFUND_COMPLETION_FAILED",
+  );
 }
 
 async function transitionRoomIfAllowed(
@@ -91,7 +95,7 @@ async function transitionRoomIfAllowed(
   actorUserId: string,
   reason: string,
   metadata: Record<string, unknown>,
-  client: Queryable
+  client: Queryable,
 ) {
   if (room.status === nextStatus) return room;
   if (!listAllowedMatchTransitions(room.status).includes(nextStatus)) return room;
@@ -104,15 +108,17 @@ async function transitionRoomIfAllowed(
       toStatus: nextStatus,
       actorUserId,
       reason,
-      metadata
+      metadata,
     },
-    client
+    client,
   );
   return updated;
 }
 
 function approvedParticipants(participants: MatchParticipant[]) {
-  return participants.filter((participant) => participant.participant_status === "joined" && participant.funding_status === "approved");
+  return participants.filter(
+    (participant) => participant.participant_status === "joined" && participant.funding_status === "approved",
+  );
 }
 
 function calculateCommission(grossPoolMinor: number, commissionBps: number) {
@@ -128,7 +134,7 @@ function snapshotPayoutProfile(profile: PlayerPayoutProfile | null | undefined):
       accountNumberMasked: null,
       bankCode: null,
       payoutNote: null,
-      instructionStatus: "missing" as const
+      instructionStatus: "missing" as const,
     };
   }
 
@@ -139,7 +145,7 @@ function snapshotPayoutProfile(profile: PlayerPayoutProfile | null | undefined):
     accountNumberMasked: profile.account_number_masked,
     bankCode: profile.bank_code,
     payoutNote: profile.payout_note,
-    instructionStatus: "ready" as const
+    instructionStatus: "ready" as const,
   };
 }
 
@@ -152,7 +158,7 @@ function snapshotFundingSubmission(submission: ManualFundingSubmission | null | 
       accountNumberMasked: null,
       bankCode: null,
       payoutNote: null,
-      instructionStatus: "missing"
+      instructionStatus: "missing",
     };
   }
 
@@ -163,7 +169,7 @@ function snapshotFundingSubmission(submission: ManualFundingSubmission | null | 
     accountNumberMasked: submission.payout_account_number_masked ?? null,
     bankCode: submission.payout_bank_code ?? null,
     payoutNote: submission.payout_note ?? null,
-    instructionStatus: "ready"
+    instructionStatus: "ready",
   };
 }
 
@@ -173,7 +179,10 @@ function maskAccountNumber(accountNumber: string) {
   return `${"*".repeat(Math.max(0, digits.length - 4))}${digits.slice(-4)}`;
 }
 
-function snapshotManualInstructions(input: Required<Pick<UpdateInstructionInput, "recipientName" | "bankName" | "accountNumber">> & Pick<UpdateInstructionInput, "bankCode" | "payoutNote">): InstructionSnapshot {
+function snapshotManualInstructions(
+  input: Required<Pick<UpdateInstructionInput, "recipientName" | "bankName" | "accountNumber">> &
+    Pick<UpdateInstructionInput, "bankCode" | "payoutNote">,
+): InstructionSnapshot {
   const accountNumber = input.accountNumber.replace(/\s+/g, "");
   return {
     recipientName: input.recipientName.trim(),
@@ -182,12 +191,18 @@ function snapshotManualInstructions(input: Required<Pick<UpdateInstructionInput,
     accountNumberMasked: maskAccountNumber(accountNumber),
     bankCode: input.bankCode?.trim() || null,
     payoutNote: input.payoutNote?.trim() || null,
-    instructionStatus: "ready"
+    instructionStatus: "ready",
   };
 }
 
-async function resolveInstructionSnapshot(participant: MatchParticipant, client: Queryable): Promise<InstructionSnapshot> {
-  const latestApprovedSubmission = await fundingQueries.findLatestApprovedSubmissionForParticipant(participant.id, client);
+async function resolveInstructionSnapshot(
+  participant: MatchParticipant,
+  client: Queryable,
+): Promise<InstructionSnapshot> {
+  const latestApprovedSubmission = await fundingQueries.findLatestApprovedSubmissionForParticipant(
+    participant.id,
+    client,
+  );
   const fundingSnapshot = snapshotFundingSubmission(latestApprovedSubmission);
   if (fundingSnapshot.instructionStatus === "ready") {
     return fundingSnapshot;
@@ -200,7 +215,7 @@ async function resolveInstructionSnapshot(participant: MatchParticipant, client:
 async function resolveUpdatedInstructionSnapshot(
   participant: MatchParticipant,
   input: UpdateInstructionInput,
-  client: Queryable
+  client: Queryable,
 ): Promise<InstructionSnapshot> {
   if (input.useFallback) {
     const snapshot = await resolveInstructionSnapshot(participant, client);
@@ -208,7 +223,7 @@ async function resolveUpdatedInstructionSnapshot(
       throw new AppError(
         "No saved payout instructions were found on the latest approved funding submission or player payout profile.",
         409,
-        "PAYOUT_INSTRUCTIONS_NOT_FOUND"
+        "PAYOUT_INSTRUCTIONS_NOT_FOUND",
       );
     }
     return snapshot;
@@ -218,7 +233,7 @@ async function resolveUpdatedInstructionSnapshot(
     throw new AppError(
       "Recipient name, bank name, and account number are required when saving payout instructions.",
       400,
-      "PAYOUT_INSTRUCTIONS_INCOMPLETE"
+      "PAYOUT_INSTRUCTIONS_INCOMPLETE",
     );
   }
 
@@ -227,7 +242,7 @@ async function resolveUpdatedInstructionSnapshot(
     bankName: input.bankName,
     accountNumber: input.accountNumber,
     bankCode: input.bankCode,
-    payoutNote: input.payoutNote
+    payoutNote: input.payoutNote,
   });
 }
 
@@ -243,7 +258,7 @@ async function notifySettlementQueued(
     body: string;
     metadata: Record<string, unknown>;
   },
-  client: Queryable
+  client: Queryable,
 ) {
   const notification = await communityQueries.createNotification(
     {
@@ -257,10 +272,10 @@ async function notifySettlementQueued(
       metadata: {
         room_code: input.roomCode,
         room_title: input.roomTitle,
-        ...input.metadata
-      }
+        ...input.metadata,
+      },
     },
-    client
+    client,
   );
   await realtimeEventService.emitNotificationCreated(notification, input.actorUserId, undefined, client);
 }
@@ -273,8 +288,26 @@ async function reserveSettlementInTransaction(
     notes?: string;
     metadata?: Record<string, unknown>;
   },
-  client: Queryable
+  client: Queryable,
 ) {
+  if (input.room.entry_amount_minor === 0) {
+    const completed = await matchRoomQueries.updateStatus(input.room.id, "completed", client);
+    await matchRoomQueries.createStateEvent(
+      {
+        matchRoomId: input.room.id,
+        fromStatus: input.room.status,
+        toStatus: "completed",
+        actorUserId: input.actorUserId,
+        reason: "zero_entry_result_resolved",
+        metadata: {
+          result_claim_id: input.approvedClaim.id,
+          funding_mode: "not_required",
+        },
+      },
+      client,
+    );
+    return { settlement: null, payout: null, room: completed };
+  }
   const existing = await settlementQueries.findSettlementByRoom(input.room.id, client);
   if (existing) {
     throw new AppError("Settlement has already been reserved for this room.", 409, "SETTLEMENT_ALREADY_RESERVED");
@@ -286,7 +319,9 @@ async function reserveSettlementInTransaction(
     throw new AppError("All participants must have approved funding before settlement.", 409, "ROOM_NOT_FULLY_FUNDED");
   }
 
-  const winner = fundedParticipants.find((participant) => participant.id === input.approvedClaim.claimed_winner_participant_id);
+  const winner = fundedParticipants.find(
+    (participant) => participant.id === input.approvedClaim.claimed_winner_participant_id,
+  );
   if (!winner) throw new AppError("Approved winner is not a funded participant.", 409, "WINNER_NOT_FUNDED");
 
   const grossPoolMinor = input.room.entry_amount_minor * fundedParticipants.length;
@@ -307,9 +342,9 @@ async function reserveSettlementInTransaction(
       payoutMinor,
       reservedByUserId: input.actorUserId,
       notes: input.notes,
-      metadata: input.metadata
+      metadata: input.metadata,
     },
-    client
+    client,
   );
 
   let payout = await settlementQueries.createPayout(
@@ -327,9 +362,9 @@ async function reserveSettlementInTransaction(
       accountNumberMasked: payoutSnapshot.accountNumberMasked,
       bankCode: payoutSnapshot.bankCode,
       payoutNote: payoutSnapshot.payoutNote,
-      instructionStatus: payoutSnapshot.instructionStatus
+      instructionStatus: payoutSnapshot.instructionStatus,
     },
-    client
+    client,
   );
 
   await ledgerService.appendBalancedTransaction(
@@ -345,7 +380,7 @@ async function reserveSettlementInTransaction(
         amountMinor: grossPoolMinor,
         sourceType: "match_settlement",
         sourceId: settlement.id,
-        createdByUserId: input.actorUserId
+        createdByUserId: input.actorUserId,
       },
       {
         matchRoomId: input.room.id,
@@ -358,7 +393,7 @@ async function reserveSettlementInTransaction(
         amountMinor: payoutMinor,
         sourceType: "match_payout",
         sourceId: payout.id,
-        createdByUserId: input.actorUserId
+        createdByUserId: input.actorUserId,
       },
       {
         matchRoomId: input.room.id,
@@ -371,10 +406,10 @@ async function reserveSettlementInTransaction(
         amountMinor: commissionMinor,
         sourceType: "match_settlement",
         sourceId: settlement.id,
-        createdByUserId: input.actorUserId
-      }
+        createdByUserId: input.actorUserId,
+      },
     ],
-    client
+    client,
   );
 
   const winningsLedgerEntries = await walletService.creditWinnings(
@@ -390,10 +425,10 @@ async function reserveSettlementInTransaction(
         result_claim_id: input.approvedClaim.id,
         payout_id: payout.id,
         gross_pool_minor: grossPoolMinor,
-        commission_minor: commissionMinor
-      }
+        commission_minor: commissionMinor,
+      },
     },
-    client
+    client,
   );
   const winningsTransactionId = winningsLedgerEntries[0]?.transaction_id;
 
@@ -413,8 +448,8 @@ async function reserveSettlementInTransaction(
         createdByUserId: input.actorUserId,
         metadata: {
           wallet_ledger_transaction_id: winningsTransactionId,
-          settled_to: "wallet_winnings"
-        }
+          settled_to: "wallet_winnings",
+        },
       },
       {
         matchRoomId: input.room.id,
@@ -430,11 +465,11 @@ async function reserveSettlementInTransaction(
         createdByUserId: input.actorUserId,
         metadata: {
           wallet_ledger_transaction_id: winningsTransactionId,
-          settled_to: "wallet_winnings"
-        }
-      }
+          settled_to: "wallet_winnings",
+        },
+      },
     ],
-    client
+    client,
   );
 
   payout = await settlementQueries.updatePayoutStatus(
@@ -443,14 +478,21 @@ async function reserveSettlementInTransaction(
     input.actorUserId,
     winningsTransactionId ? `WALLET-${winningsTransactionId}` : "WALLET-WINNINGS",
     winningsTransactionId ? `wallet://winnings/${winningsTransactionId}` : "wallet://winnings",
-    client
+    client,
   );
   settlement = await settlementQueries.updateSettlementStatus(settlement.id, "completed", input.actorUserId, client);
-  await transitionRoomIfAllowed(input.room, "completed", input.actorUserId, "winner_credited_to_wallet", {
-    settlement_id: settlement.id,
-    payout_id: payout.id,
-    wallet_ledger_transaction_id: winningsTransactionId
-  }, client);
+  await transitionRoomIfAllowed(
+    input.room,
+    "completed",
+    input.actorUserId,
+    "winner_credited_to_wallet",
+    {
+      settlement_id: settlement.id,
+      payout_id: payout.id,
+      wallet_ledger_transaction_id: winningsTransactionId,
+    },
+    client,
+  );
 
   await realtimeEventService.emitMatchRoomEvent(
     input.room.id,
@@ -464,10 +506,10 @@ async function reserveSettlementInTransaction(
         payout_minor: payout.amount_minor,
         commission_minor: commissionMinor,
         instruction_status: payout.instruction_status,
-        settled_to: "wallet_winnings"
-      }
+        settled_to: "wallet_winnings",
+      },
     },
-    client
+    client,
   );
   await realtimeEventService.emitForOperators(
     {
@@ -480,10 +522,10 @@ async function reserveSettlementInTransaction(
         status: payout.status,
         amount_minor: payout.amount_minor,
         instruction_status: payout.instruction_status,
-        settled_to: "wallet_winnings"
-      }
+        settled_to: "wallet_winnings",
+      },
     },
-    client
+    client,
   );
 
   await notifySettlementQueued(
@@ -503,10 +545,10 @@ async function reserveSettlementInTransaction(
         currency: payout.currency,
         instruction_status: payout.instruction_status,
         settled_to: "wallet_winnings",
-        wallet_ledger_transaction_id: winningsTransactionId
-      }
+        wallet_ledger_transaction_id: winningsTransactionId,
+      },
     },
-    client
+    client,
   );
 
   return { settlement, payout };
@@ -533,9 +575,9 @@ async function reconcilePendingSettlements() {
           {
             room,
             approvedClaim: claim,
-            actorUserId: candidate.resolved_by_user_id
+            actorUserId: candidate.resolved_by_user_id,
           },
-          client
+          client,
         );
       }
 
@@ -557,8 +599,9 @@ async function reserveRefundsInTransaction(
     reason: string;
     metadata?: Record<string, unknown>;
   },
-  client: Queryable
+  client: Queryable,
 ) {
+  if (input.room.entry_amount_minor === 0) return [];
   const existingRefunds = await settlementQueries.listRefundsForRoom(input.room.id, client);
   if (existingRefunds.length) return existingRefunds;
 
@@ -584,9 +627,9 @@ async function reserveRefundsInTransaction(
         bankCode: refundSnapshot.bankCode,
         payoutNote: refundSnapshot.payoutNote,
         instructionStatus: refundSnapshot.instructionStatus,
-        metadata: input.metadata
+        metadata: input.metadata,
       },
-      client
+      client,
     );
     refunds.push(refund);
   }
@@ -604,7 +647,7 @@ async function reserveRefundsInTransaction(
         amountMinor: input.room.entry_amount_minor * refunds.length,
         sourceType: "match_room",
         sourceId: input.room.id,
-        createdByUserId: input.actorUserId
+        createdByUserId: input.actorUserId,
       },
       ...refunds.map((refund) => ({
         matchRoomId: input.room.id,
@@ -617,10 +660,10 @@ async function reserveRefundsInTransaction(
         amountMinor: refund.amount_minor,
         sourceType: "match_refund",
         sourceId: refund.id,
-        createdByUserId: input.actorUserId
-      }))
+        createdByUserId: input.actorUserId,
+      })),
     ],
-    client
+    client,
   );
   await realtimeEventService.emitMatchRoomEvent(
     input.room.id,
@@ -632,10 +675,10 @@ async function reserveRefundsInTransaction(
       payload: {
         refund_count: refunds.length,
         refund_minor_total: input.room.entry_amount_minor * refunds.length,
-        refund_basis: input.metadata?.refund_basis ?? null
-      }
+        refund_basis: input.metadata?.refund_basis ?? null,
+      },
     },
-    client
+    client,
   );
   for (const refund of refunds) {
     await realtimeEventService.emitForOperators(
@@ -648,10 +691,10 @@ async function reserveRefundsInTransaction(
         payload: {
           status: refund.status,
           amount_minor: refund.amount_minor,
-          instruction_status: refund.instruction_status
-        }
+          instruction_status: refund.instruction_status,
+        },
       },
-      client
+      client,
     );
     await notifySettlementQueued(
       {
@@ -662,21 +705,22 @@ async function reserveRefundsInTransaction(
         roomTitle: input.room.title,
         notificationType: "match_refund_queued",
         title: "Refund queued",
-        body: refund.instruction_status === "ready" && input.metadata?.refund_basis === "match_voided_no_winner"
-          ? `${input.room.title || input.room.room_code}: entries are being returned after the match was closed without a winner.`
-          : refund.instruction_status === "ready"
-            ? `${input.room.title || input.room.room_code}: your refund has been queued for manual settlement.`
-          : `${input.room.title || input.room.room_code}: your refund is queued, but your payout instructions still need attention.`,
+        body:
+          refund.instruction_status === "ready" && input.metadata?.refund_basis === "match_voided_no_winner"
+            ? `${input.room.title || input.room.room_code}: entries are being returned after the match was closed without a winner.`
+            : refund.instruction_status === "ready"
+              ? `${input.room.title || input.room.room_code}: your refund has been queued for manual settlement.`
+              : `${input.room.title || input.room.room_code}: your refund is queued, but your payout instructions still need attention.`,
         metadata: {
           refund_id: refund.id,
           amount_minor: refund.amount_minor,
           currency: refund.currency,
           reason: input.reason,
           instruction_status: refund.instruction_status,
-          ...input.metadata
-        }
+          ...input.metadata,
+        },
       },
-      client
+      client,
     );
   }
 
@@ -693,21 +737,29 @@ export const settlementService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
 
       const room = await matchRoomQueries.findByIdForUpdate(input.matchRoomId, client);
       if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
       if (room.status !== "settlement_pending") {
-        throw new AppError("Room must be settlement pending before payout reservation.", 409, "ROOM_NOT_SETTLEMENT_PENDING");
+        throw new AppError(
+          "Room must be settlement pending before payout reservation.",
+          409,
+          "ROOM_NOT_SETTLEMENT_PENDING",
+        );
       }
 
       const claims = await resultQueries.listClaimsForRoom(room.id, client);
       const approvedClaim = claims.find((claim) => claim.status === "admin_approved");
       if (!approvedClaim) {
-        throw new AppError("An admin-approved result claim is required before settlement.", 409, "APPROVED_RESULT_REQUIRED");
+        throw new AppError(
+          "An admin-approved result claim is required before settlement.",
+          409,
+          "APPROVED_RESULT_REQUIRED",
+        );
       }
 
       const result = await reserveSettlementInTransaction(
@@ -715,9 +767,9 @@ export const settlementService = {
           room,
           approvedClaim,
           actorUserId: input.actor.id,
-          notes: input.notes
+          notes: input.notes,
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -725,7 +777,11 @@ export const settlementService = {
         event: "settlement.reserved",
         actor: input.actor,
         message: "Settlement payout reserved.",
-        metadata: { match_room_id: room.id, settlement_id: result.settlement.id, payout_id: result.payout.id }
+        metadata: {
+          match_room_id: room.id,
+          settlement_id: result.settlement?.id,
+          payout_id: result.payout?.id,
+        },
       });
 
       return result;
@@ -752,14 +808,15 @@ export const settlementService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
       stage = "locking payout";
       const payout = await settlementQueries.findPayoutForUpdate(input.payoutId, client);
       if (!payout) throw new AppError("Payout was not found.", 404, "PAYOUT_NOT_FOUND");
-      if (payout.status !== "queued") throw new AppError("Only queued payouts can be completed.", 409, "PAYOUT_NOT_COMPLETABLE");
+      if (payout.status !== "queued")
+        throw new AppError("Only queued payouts can be completed.", 409, "PAYOUT_NOT_COMPLETABLE");
 
       stage = "locking settlement";
       const settlement = await settlementQueries.findSettlementForUpdate(payout.settlement_id, client);
@@ -775,10 +832,15 @@ export const settlementService = {
         input.actor.id,
         input.payoutReference,
         input.completionProofUrl,
-        client
+        client,
       );
       stage = "marking settlement completed";
-      updatedSettlement = await settlementQueries.updateSettlementStatus(settlement.id, "completed", input.actor.id, client);
+      updatedSettlement = await settlementQueries.updateSettlementStatus(
+        settlement.id,
+        "completed",
+        input.actor.id,
+        client,
+      );
 
       stage = "writing payout ledger transaction";
       await ledgerService.appendBalancedTransaction(
@@ -794,7 +856,7 @@ export const settlementService = {
             amountMinor: payout.amount_minor,
             sourceType: "match_payout",
             sourceId: payout.id,
-            createdByUserId: input.actor.id
+            createdByUserId: input.actor.id,
           },
           {
             matchRoomId: room.id,
@@ -807,17 +869,24 @@ export const settlementService = {
             amountMinor: payout.amount_minor,
             sourceType: "match_payout",
             sourceId: payout.id,
-            createdByUserId: input.actor.id
-          }
+            createdByUserId: input.actor.id,
+          },
         ],
-        client
+        client,
       );
 
       stage = "closing match room";
-      await transitionRoomIfAllowed(room, "completed", input.actor.id, "manual_payout_completed", {
-        settlement_id: settlement.id,
-        payout_id: payout.id
-      }, client);
+      await transitionRoomIfAllowed(
+        room,
+        "completed",
+        input.actor.id,
+        "manual_payout_completed",
+        {
+          settlement_id: settlement.id,
+          payout_id: payout.id,
+        },
+        client,
+      );
 
       stage = "committing payout completion";
       await client.query("COMMIT");
@@ -835,7 +904,11 @@ export const settlementService = {
     }
 
     if (!updatedPayout || !updatedSettlement || !room) {
-      throw new AppError("Payout completion did not produce a final settlement state.", 500, "PAYOUT_COMPLETION_INCOMPLETE");
+      throw new AppError(
+        "Payout completion did not produce a final settlement state.",
+        500,
+        "PAYOUT_COMPLETION_INCOMPLETE",
+      );
     }
 
     try {
@@ -846,8 +919,8 @@ export const settlementService = {
         actorUserId: input.actor.id,
         payload: {
           status: updatedPayout.status,
-          amount_minor: updatedPayout.amount_minor
-        }
+          amount_minor: updatedPayout.amount_minor,
+        },
       });
       await realtimeEventService.emitForOperators({
         eventType: "admin.queue.settlements.changed",
@@ -855,12 +928,21 @@ export const settlementService = {
         entityId: updatedPayout.id,
         matchRoomId: room.id,
         actorUserId: input.actor.id,
-        payload: { status: updatedPayout.status, amount_minor: updatedPayout.amount_minor }
+        payload: {
+          status: updatedPayout.status,
+          amount_minor: updatedPayout.amount_minor,
+        },
       });
     } catch (error) {
       logger.warn(
-        { err: error, payoutId: updatedPayout.id, settlementId: updatedSettlement.id, matchRoomId: room.id, actorUserId: input.actor.id },
-        "Payout completion realtime emit failed after commit"
+        {
+          err: error,
+          payoutId: updatedPayout.id,
+          settlementId: updatedSettlement.id,
+          matchRoomId: room.id,
+          actorUserId: input.actor.id,
+        },
+        "Payout completion realtime emit failed after commit",
       );
     }
 
@@ -869,12 +951,18 @@ export const settlementService = {
         event: "payout.completed",
         actor: input.actor,
         message: "Manual payout completed.",
-        metadata: { match_room_id: room.id, payout_id: updatedPayout.id }
+        metadata: { match_room_id: room.id, payout_id: updatedPayout.id },
       });
     } catch (error) {
       logger.warn(
-        { err: error, payoutId: updatedPayout.id, settlementId: updatedSettlement.id, matchRoomId: room.id, actorUserId: input.actor.id },
-        "Payout completion security event record failed after commit"
+        {
+          err: error,
+          payoutId: updatedPayout.id,
+          settlementId: updatedSettlement.id,
+          matchRoomId: room.id,
+          actorUserId: input.actor.id,
+        },
+        "Payout completion security event record failed after commit",
       );
     }
 
@@ -890,9 +978,9 @@ export const settlementService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
       const room = await matchRoomQueries.findByIdForUpdate(input.matchRoomId, client);
       if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
@@ -905,9 +993,9 @@ export const settlementService = {
           room,
           actorUserId: input.actor.id,
           reason: input.reason,
-          metadata: input.metadata
+          metadata: input.metadata,
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -915,7 +1003,7 @@ export const settlementService = {
         event: "refunds.reserved",
         actor: input.actor,
         message: "Refunds queued.",
-        metadata: { match_room_id: room.id, refund_count: refunds.length }
+        metadata: { match_room_id: room.id, refund_count: refunds.length },
       });
 
       return { refunds };
@@ -941,14 +1029,15 @@ export const settlementService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
       stage = "locking refund";
       const refund = await settlementQueries.findRefundForUpdate(input.refundId, client);
       if (!refund) throw new AppError("Refund was not found.", 404, "REFUND_NOT_FOUND");
-      if (refund.status !== "queued") throw new AppError("Only queued refunds can be completed.", 409, "REFUND_NOT_COMPLETABLE");
+      if (refund.status !== "queued")
+        throw new AppError("Only queued refunds can be completed.", 409, "REFUND_NOT_COMPLETABLE");
       stage = "locking match room";
       room = await matchRoomQueries.findByIdForUpdate(refund.match_room_id, client);
       if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
@@ -960,7 +1049,7 @@ export const settlementService = {
         input.actor.id,
         input.refundReference,
         input.completionProofUrl,
-        client
+        client,
       );
       stage = "marking participant refunded";
       await fundingQueries.updateParticipantFundingStatus(refund.participant_id, "refunded", client);
@@ -979,7 +1068,7 @@ export const settlementService = {
             amountMinor: refund.amount_minor,
             sourceType: "match_refund",
             sourceId: refund.id,
-            createdByUserId: input.actor.id
+            createdByUserId: input.actor.id,
           },
           {
             matchRoomId: room.id,
@@ -992,16 +1081,23 @@ export const settlementService = {
             amountMinor: refund.amount_minor,
             sourceType: "match_refund",
             sourceId: refund.id,
-            createdByUserId: input.actor.id
-          }
+            createdByUserId: input.actor.id,
+          },
         ],
-        client
+        client,
       );
 
       stage = "marking room refunded";
-      await transitionRoomIfAllowed(room, "refunded", input.actor.id, "manual_refund_completed", {
-        refund_id: refund.id
-      }, client);
+      await transitionRoomIfAllowed(
+        room,
+        "refunded",
+        input.actor.id,
+        "manual_refund_completed",
+        {
+          refund_id: refund.id,
+        },
+        client,
+      );
 
       stage = "committing refund completion";
       await client.query("COMMIT");
@@ -1019,7 +1115,11 @@ export const settlementService = {
     }
 
     if (!updatedRefund || !room) {
-      throw new AppError("Refund completion did not produce a final settlement state.", 500, "REFUND_COMPLETION_INCOMPLETE");
+      throw new AppError(
+        "Refund completion did not produce a final settlement state.",
+        500,
+        "REFUND_COMPLETION_INCOMPLETE",
+      );
     }
 
     try {
@@ -1030,8 +1130,8 @@ export const settlementService = {
         actorUserId: input.actor.id,
         payload: {
           status: updatedRefund.status,
-          amount_minor: updatedRefund.amount_minor
-        }
+          amount_minor: updatedRefund.amount_minor,
+        },
       });
       await realtimeEventService.emitForOperators({
         eventType: "admin.queue.refunds.changed",
@@ -1039,12 +1139,20 @@ export const settlementService = {
         entityId: updatedRefund.id,
         matchRoomId: room.id,
         actorUserId: input.actor.id,
-        payload: { status: updatedRefund.status, amount_minor: updatedRefund.amount_minor }
+        payload: {
+          status: updatedRefund.status,
+          amount_minor: updatedRefund.amount_minor,
+        },
       });
     } catch (error) {
       logger.warn(
-        { err: error, refundId: updatedRefund.id, matchRoomId: room.id, actorUserId: input.actor.id },
-        "Refund completion realtime emit failed after commit"
+        {
+          err: error,
+          refundId: updatedRefund.id,
+          matchRoomId: room.id,
+          actorUserId: input.actor.id,
+        },
+        "Refund completion realtime emit failed after commit",
       );
     }
 
@@ -1053,12 +1161,17 @@ export const settlementService = {
         event: "refund.completed",
         actor: input.actor,
         message: "Manual refund completed.",
-        metadata: { match_room_id: room.id, refund_id: updatedRefund.id }
+        metadata: { match_room_id: room.id, refund_id: updatedRefund.id },
       });
     } catch (error) {
       logger.warn(
-        { err: error, refundId: updatedRefund.id, matchRoomId: room.id, actorUserId: input.actor.id },
-        "Refund completion security event record failed after commit"
+        {
+          err: error,
+          refundId: updatedRefund.id,
+          matchRoomId: room.id,
+          actorUserId: input.actor.id,
+        },
+        "Refund completion security event record failed after commit",
       );
     }
 
@@ -1066,7 +1179,10 @@ export const settlementService = {
   },
 
   updatePayoutInstructions: async (
-    input: { payoutId: string; actor: AuthenticatedUser } & UpdateInstructionInput
+    input: {
+      payoutId: string;
+      actor: AuthenticatedUser;
+    } & UpdateInstructionInput,
   ) => {
     const client = await dbPool.connect();
     try {
@@ -1078,7 +1194,8 @@ export const settlementService = {
       }
 
       const participant = await matchRoomQueries.findParticipantById(payout.participant_id, client);
-      if (!participant) throw new AppError("Participant was not found for this payout.", 404, "PAYOUT_PARTICIPANT_NOT_FOUND");
+      if (!participant)
+        throw new AppError("Participant was not found for this payout.", 404, "PAYOUT_PARTICIPANT_NOT_FOUND");
 
       const snapshot = await resolveUpdatedInstructionSnapshot(participant, input, client);
       const updatedPayout = await settlementQueries.updatePayoutInstructions(
@@ -1089,9 +1206,9 @@ export const settlementService = {
           accountNumber: snapshot.accountNumber!,
           accountNumberMasked: snapshot.accountNumberMasked!,
           bankCode: snapshot.bankCode,
-          payoutNote: snapshot.payoutNote
+          payoutNote: snapshot.payoutNote,
         },
-        client
+        client,
       );
 
       await realtimeEventService.emitForOperators(
@@ -1104,10 +1221,10 @@ export const settlementService = {
           payload: {
             status: updatedPayout.status,
             amount_minor: updatedPayout.amount_minor,
-            instruction_status: updatedPayout.instruction_status
-          }
+            instruction_status: updatedPayout.instruction_status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -1115,7 +1232,10 @@ export const settlementService = {
         event: "payout.instructions_updated",
         actor: input.actor,
         message: "Queued payout instructions updated.",
-        metadata: { match_room_id: updatedPayout.match_room_id, payout_id: updatedPayout.id }
+        metadata: {
+          match_room_id: updatedPayout.match_room_id,
+          payout_id: updatedPayout.id,
+        },
       });
 
       return updatedPayout;
@@ -1128,7 +1248,10 @@ export const settlementService = {
   },
 
   updateRefundInstructions: async (
-    input: { refundId: string; actor: AuthenticatedUser } & UpdateInstructionInput
+    input: {
+      refundId: string;
+      actor: AuthenticatedUser;
+    } & UpdateInstructionInput,
   ) => {
     const client = await dbPool.connect();
     try {
@@ -1140,7 +1263,8 @@ export const settlementService = {
       }
 
       const participant = await matchRoomQueries.findParticipantById(refund.participant_id, client);
-      if (!participant) throw new AppError("Participant was not found for this refund.", 404, "REFUND_PARTICIPANT_NOT_FOUND");
+      if (!participant)
+        throw new AppError("Participant was not found for this refund.", 404, "REFUND_PARTICIPANT_NOT_FOUND");
 
       const snapshot = await resolveUpdatedInstructionSnapshot(participant, input, client);
       const updatedRefund = await settlementQueries.updateRefundInstructions(
@@ -1151,9 +1275,9 @@ export const settlementService = {
           accountNumber: snapshot.accountNumber!,
           accountNumberMasked: snapshot.accountNumberMasked!,
           bankCode: snapshot.bankCode,
-          payoutNote: snapshot.payoutNote
+          payoutNote: snapshot.payoutNote,
         },
-        client
+        client,
       );
 
       await realtimeEventService.emitForOperators(
@@ -1166,10 +1290,10 @@ export const settlementService = {
           payload: {
             status: updatedRefund.status,
             amount_minor: updatedRefund.amount_minor,
-            instruction_status: updatedRefund.instruction_status
-          }
+            instruction_status: updatedRefund.instruction_status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -1177,7 +1301,10 @@ export const settlementService = {
         event: "refund.instructions_updated",
         actor: input.actor,
         message: "Queued refund instructions updated.",
-        metadata: { match_room_id: updatedRefund.match_room_id, refund_id: updatedRefund.id }
+        metadata: {
+          match_room_id: updatedRefund.match_room_id,
+          refund_id: updatedRefund.id,
+        },
       });
 
       return updatedRefund;
@@ -1190,18 +1317,32 @@ export const settlementService = {
   },
 
   autoReserveApprovedSettlement: async (
-    input: { matchRoomId: string; resultClaimId: string; actorUserId: string; notes?: string; metadata?: Record<string, unknown> },
-    client: Queryable
+    input: {
+      matchRoomId: string;
+      resultClaimId: string;
+      actorUserId: string;
+      notes?: string;
+      metadata?: Record<string, unknown>;
+    },
+    client: Queryable,
   ) => {
     const room = await matchRoomQueries.findByIdForUpdate(input.matchRoomId, client);
     if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
     if (room.status !== "settlement_pending") {
-      throw new AppError("Room must be settlement pending before payout reservation.", 409, "ROOM_NOT_SETTLEMENT_PENDING");
+      throw new AppError(
+        "Room must be settlement pending before payout reservation.",
+        409,
+        "ROOM_NOT_SETTLEMENT_PENDING",
+      );
     }
 
     const claim = await resultQueries.findClaimForUpdate(input.resultClaimId, client);
     if (!claim || claim.status !== "admin_approved") {
-      throw new AppError("An admin-approved result claim is required before settlement.", 409, "APPROVED_RESULT_REQUIRED");
+      throw new AppError(
+        "An admin-approved result claim is required before settlement.",
+        409,
+        "APPROVED_RESULT_REQUIRED",
+      );
     }
 
     return reserveSettlementInTransaction(
@@ -1210,15 +1351,20 @@ export const settlementService = {
         approvedClaim: claim,
         actorUserId: input.actorUserId,
         notes: input.notes,
-        metadata: input.metadata
+        metadata: input.metadata,
       },
-      client
+      client,
     );
   },
 
   autoReserveVoidRefunds: async (
-    input: { matchRoomId: string; actorUserId: string; reason: string; metadata?: Record<string, unknown> },
-    client: Queryable
+    input: {
+      matchRoomId: string;
+      actorUserId: string;
+      reason: string;
+      metadata?: Record<string, unknown>;
+    },
+    client: Queryable,
   ) => {
     const room = await matchRoomQueries.findByIdForUpdate(input.matchRoomId, client);
     if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
@@ -1231,9 +1377,9 @@ export const settlementService = {
         room,
         actorUserId: input.actorUserId,
         reason: input.reason,
-        metadata: input.metadata
+        metadata: input.metadata,
       },
-      client
+      client,
     );
   },
 
@@ -1242,5 +1388,5 @@ export const settlementService = {
     return settlementQueries.listSettlements(status, limit);
   },
   listPayouts: async (status?: PayoutStatus, limit?: number) => settlementQueries.listPayouts(status, limit),
-  listRefunds: async (status?: RefundStatus, limit?: number) => settlementQueries.listRefunds(status, limit)
+  listRefunds: async (status?: RefundStatus, limit?: number) => settlementQueries.listRefunds(status, limit),
 };

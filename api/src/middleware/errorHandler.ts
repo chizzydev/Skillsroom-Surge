@@ -13,11 +13,13 @@ function normalizeUnexpectedError(error: unknown) {
   if (error instanceof AppError) return error;
 
   const pgError = error as PgLikeError | null;
+  if (pgError?.code === "55P03" || pgError?.code === "40P01")
+    return new AppError("This action is being updated. Retry the same request.", 409, "CONCURRENT_STATE_CHANGE");
   if (pgError?.code === "23503") {
     return new AppError(
       "The room data changed while this action was being saved. Refresh the room and submit the result again.",
       409,
-      "RELATED_RECORD_NOT_READY"
+      "RELATED_RECORD_NOT_READY",
     );
   }
 
@@ -25,7 +27,7 @@ function normalizeUnexpectedError(error: unknown) {
     return new AppError(
       "This action was already recorded. Refresh the room to see the latest state.",
       409,
-      "DUPLICATE_ACTION"
+      "DUPLICATE_ACTION",
     );
   }
 
@@ -33,7 +35,7 @@ function normalizeUnexpectedError(error: unknown) {
     return new AppError(
       "Submitted data did not pass server validation. Review the form and try again.",
       400,
-      "INVALID_PERSISTED_INPUT"
+      "INVALID_PERSISTED_INPUT",
     );
   }
 
@@ -41,7 +43,7 @@ function normalizeUnexpectedError(error: unknown) {
     return new AppError(
       "Settlement data is out of sync with the current deploy. Refresh the page and verify the latest migration is live.",
       500,
-      "SETTLEMENT_SCHEMA_OUT_OF_SYNC"
+      "SETTLEMENT_SCHEMA_OUT_OF_SYNC",
     );
   }
 
@@ -61,7 +63,7 @@ export function errorHandler(error: unknown, req: Request, res: Response, _next:
       code: appError.code,
       message: appError.message,
       requestId: req.requestId,
-      details: env.NODE_ENV === "production" ? undefined : appError.details
-    }
+      details: env.NODE_ENV === "production" ? undefined : appError.details,
+    },
   });
 }

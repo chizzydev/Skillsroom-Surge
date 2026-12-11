@@ -4,6 +4,7 @@ import { surgeRewardQuoteService } from "../services/surgeRewardQuoteService.js"
 import { surgeRewardPayoutService } from "../services/surgeRewardPayoutService.js";
 import { AppError } from "../utils/AppError.js";
 import { ok } from "../utils/apiResponse.js";
+import { publicSurgeEntitlement } from "../services/surgePublicView.js";
 
 function requireUser(req: Request) {
   if (!req.authUser) {
@@ -21,7 +22,8 @@ function requiredParam(value: unknown, name: string) {
 
 export const surgeController = {
   me: async (req: Request, res: Response): Promise<void> => {
-    res.json(ok(await surgeService.me(requireUser(req))));
+    const result = await surgeService.me(requireUser(req));
+    res.json(ok({ ...result, reward_entitlements: result.reward_entitlements.map(publicSurgeEntitlement) }));
   },
 
   setReady: async (req: Request, res: Response): Promise<void> => {
@@ -30,7 +32,7 @@ export const surgeController = {
       platform: req.body.platform,
       region: req.body.region,
       skillLevel: req.body.skill_level,
-      durationMinutes: req.body.duration_minutes
+      durationMinutes: req.body.duration_minutes,
     });
     res.status(201).json(ok(result));
   },
@@ -42,45 +44,38 @@ export const surgeController = {
   dispatchChallenge: async (req: Request, res: Response): Promise<void> => {
     const result = await surgeService.dispatchChallenge(
       requiredParam(req.params.challengeId, "challengeId"),
-      requireUser(req)
+      requireUser(req),
     );
     res.status(201).json(ok(result));
   },
 
   viewOffer: async (req: Request, res: Response): Promise<void> => {
-    res.json(ok(await surgeService.viewOffer(
-      requiredParam(req.params.offerId, "offerId"),
-      requireUser(req)
-    )));
+    res.json(ok(await surgeService.viewOffer(requiredParam(req.params.offerId, "offerId"), requireUser(req))));
   },
 
   rejectOffer: async (req: Request, res: Response): Promise<void> => {
-    res.json(ok(await surgeService.rejectOffer(
-      requiredParam(req.params.offerId, "offerId"),
-      requireUser(req)
-    )));
+    res.json(ok(await surgeService.rejectOffer(requiredParam(req.params.offerId, "offerId"), requireUser(req))));
   },
 
   acceptOffer: async (req: Request, res: Response): Promise<void> => {
-    const result = await surgeService.acceptOffer(
-      requiredParam(req.params.offerId, "offerId"),
-      requireUser(req)
-    );
+    const result = await surgeService.acceptOffer(requiredParam(req.params.offerId, "offerId"), requireUser(req));
     res.status(201).json(ok(result));
   },
 
   quoteReward: async (req: Request, res: Response): Promise<void> => {
-    res.json(ok(await surgeRewardQuoteService.quoteEntitlement(
+    const result = await surgeRewardQuoteService.quoteEntitlement(
       requiredParam(req.params.entitlementId, "entitlementId"),
-      requireUser(req)
-    )));
+      requireUser(req),
+    );
+    res.json(ok({ ...result, entitlement: publicSurgeEntitlement(result.entitlement) }));
   },
 
   payoutReward: async (req: Request, res: Response): Promise<void> => {
-    res.json(ok(await surgeRewardPayoutService.payEntitlement(
+    const result = await surgeRewardPayoutService.payEntitlement(
       requiredParam(req.params.entitlementId, "entitlementId"),
       req.body.wallet_address,
-      requireUser(req)
-    )));
-  }
+      requireUser(req),
+    );
+    res.json(ok({ ...result, entitlement: publicSurgeEntitlement(result.entitlement) }));
+  },
 };

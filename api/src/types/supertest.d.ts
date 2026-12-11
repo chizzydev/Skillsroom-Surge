@@ -21,6 +21,7 @@ declare module "supertest" {
   type TestAgent = {
     get(path: string): TestRequest;
     post(path: string): TestRequest;
+    put(path: string): TestRequest;
     patch(path: string): TestRequest;
   };
 

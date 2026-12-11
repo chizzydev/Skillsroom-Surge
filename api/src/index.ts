@@ -5,6 +5,7 @@ import { logger } from "./utils/logger.js";
 import { startMobilePushNotificationWorker } from "./workers/mobilePushNotificationWorker.js";
 import { startScheduledChatAnnouncementWorker } from "./workers/scheduledChatAnnouncementWorker.js";
 import { startInternalJobWorker } from "./workers/internalJobWorker.js";
+import { startSurgeReconciliationWorker } from "./workers/surgeReconciliationWorker.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -14,4 +15,5 @@ server.listen(env.PORT, () => {
   startInternalJobWorker();
   startScheduledChatAnnouncementWorker();
   startMobilePushNotificationWorker();
+  startSurgeReconciliationWorker();
 });

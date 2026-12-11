@@ -86,6 +86,7 @@ export type SurgeRewardEntitlement = {
   reference_reward_usd: string
   coin_id: string
   status: 'pending_quote' | 'quoted' | 'payout_pending' | 'paid' | 'cancelled'
+  authorization_status?: 'eligible' | 'pending' | 'blocked' | 'revoked'
   quote_price_usd?: string | null
   quote_timestamp?: string | null
   reward_lamports?: string | null
@@ -100,6 +101,7 @@ export type SurgeRewardEntitlement = {
   qualification_source: string
 }
 export type SurgeMe = {
+  assignments?: { id: string; room_code: string; title?: string | null; status: string }[]
   ready_window: SurgeReadyWindow | null
   offers: SurgeOffer[]
   demands: SurgeDemand[]

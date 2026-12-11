@@ -4,22 +4,31 @@ import type { Queryable } from "../db/dbTypes.js";
 import { appUserQueries } from "../db/queries/appUserQueries.js";
 import { challengeQueries } from "../db/queries/challengeQueries.js";
 import { gameQueries } from "../db/queries/gameQueries.js";
-import {
-  matchRoomQueries,
-  type CreateMatchRoomInput
-} from "../db/queries/matchRoomQueries.js";
+import { matchRoomQueries, type CreateMatchRoomInput } from "../db/queries/matchRoomQueries.js";
 import { profileQueries } from "../db/queries/profileQueries.js";
 import type { AuthenticatedUser } from "../types/auth.js";
-import type { JsonRecord, MatchChallengeSkillLevel, MatchChallengeVisibility, MatchParticipant, MatchRoom, MatchRoomStatus } from "../types/domain.js";
+import type {
+  JsonRecord,
+  MatchChallengeSkillLevel,
+  MatchChallengeVisibility,
+  MatchParticipant,
+  MatchRoom,
+  MatchRoomStatus,
+} from "../types/domain.js";
 import { AppError } from "../utils/AppError.js";
 import { isProfileComplete } from "../utils/identity.js";
 import { communityReferralService } from "./communityReferralService.js";
 import { assertMatchTransition } from "./matchStateMachine.js";
 import { realtimeEventService } from "./realtimeEventService.js";
 import { securityEventService } from "./securityEventService.js";
+import { lockCandidateAssignment, assertCandidateUnassigned, formationStatus } from "./matchFormation.js";
 
 function generateRoomCode() {
-  return randomBytes(5).toString("base64url").replace(/[^A-Z0-9]/gi, "").slice(0, 8).toUpperCase();
+  return randomBytes(5)
+    .toString("base64url")
+    .replace(/[^A-Z0-9]/gi, "")
+    .slice(0, 8)
+    .toUpperCase();
 }
 
 type CreateRoomInput = {
@@ -63,7 +72,7 @@ async function assertProfileReady(userId: string, db: Queryable = dbPool) {
   const complete = isProfileComplete({
     username: profile?.username,
     ageConfirmedAt: profile?.age_confirmed_at,
-    primaryGameAccountCount: primaryCount
+    primaryGameAccountCount: primaryCount,
   });
 
   if (!complete) {
@@ -75,9 +84,9 @@ async function assertProfileReady(userId: string, db: Queryable = dbPool) {
         missing: [
           !profile?.username ? "username" : null,
           !profile?.age_confirmed_at ? "age_confirmation" : null,
-          primaryCount <= 0 ? "primary_game_account" : null
-        ].filter(Boolean)
-      }
+          primaryCount <= 0 ? "primary_game_account" : null,
+        ].filter(Boolean),
+      },
     );
   }
 }
@@ -122,7 +131,8 @@ function creatorTrustScore(profile: Awaited<ReturnType<typeof profileQueries.fin
 }
 
 export const matchRoomService = {
-  listLobby: async (status: MatchRoomStatus | undefined, actor: AuthenticatedUser) => matchRoomQueries.listLobby(status, actor.id),
+  listLobby: async (status: MatchRoomStatus | undefined, actor: AuthenticatedUser) =>
+    matchRoomQueries.listLobby(status, actor.id),
 
   listLobbySummary: async (status: MatchRoomStatus | undefined, actor: AuthenticatedUser) =>
     matchRoomQueries.listLobbySummary(status, actor.id),
@@ -137,7 +147,7 @@ export const matchRoomService = {
       scope?: "mine";
       limit?: number;
     },
-    actor: AuthenticatedUser
+    actor: AuthenticatedUser,
   ) => {
     await challengeQueries.markExpiredOpenChallenges();
     return {
@@ -150,14 +160,14 @@ export const matchRoomService = {
         visibility: input.visibility,
         scope: input.scope,
         limit: input.limit,
-        status: "open"
-      })
+        status: "open",
+      }),
     };
   },
 
   listLobbySummaryPage: async (
     input: { status?: MatchRoomStatus; cursor?: string; limit?: number },
-    actor: AuthenticatedUser
+    actor: AuthenticatedUser,
   ) => matchRoomQueries.listLobbySummaryPage({ ...input, actorUserId: actor.id }),
 
   lobbyStatusCounts: async (actor: AuthenticatedUser) => matchRoomQueries.lobbyStatusCounts(actor.id),
@@ -171,9 +181,9 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
       await assertProfileReady(input.actor.id, client);
 
@@ -196,7 +206,7 @@ export const matchRoomService = {
         commissionBps: input.commissionBps,
         title: input.title,
         metadata: input.metadata,
-        expiresAt: input.expiresAt
+        expiresAt: input.expiresAt,
       };
       const room = await matchRoomQueries.create(roomInput, client);
 
@@ -205,9 +215,9 @@ export const matchRoomService = {
           matchRoomId: room.id,
           userId: input.actor.id,
           slot: "player_a",
-          metadata: { creator: true }
+          metadata: { creator: true },
         },
-        client
+        client,
       );
 
       await matchRoomQueries.createStateEvent(
@@ -217,9 +227,12 @@ export const matchRoomService = {
           toStatus: "draft",
           actorUserId: input.actor.id,
           reason: "room_created",
-          metadata: { game_slug: input.gameSlug, ruleset_slug: input.rulesetSlug }
+          metadata: {
+            game_slug: input.gameSlug,
+            ruleset_slug: input.rulesetSlug,
+          },
         },
-        client
+        client,
       );
 
       let responseRoom = room;
@@ -233,9 +246,9 @@ export const matchRoomService = {
             toStatus: "open",
             actorUserId: input.actor.id,
             reason: "room_opened_on_create",
-            metadata: { room_code: room.room_code }
+            metadata: { room_code: room.room_code },
           },
-          client
+          client,
         );
       }
 
@@ -246,9 +259,9 @@ export const matchRoomService = {
           entityType: "match_room",
           entityId: room.id,
           actorUserId: input.actor.id,
-          payload: { room_code: room.room_code, status: responseRoom.status }
+          payload: { room_code: room.room_code, status: responseRoom.status },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -257,7 +270,11 @@ export const matchRoomService = {
         event: "match_room.created",
         actor: input.actor,
         message: input.openOnCreate ? "Match room created and opened." : "Match room created.",
-        metadata: { match_room_id: room.id, room_code: room.room_code, status: responseRoom.status }
+        metadata: {
+          match_room_id: room.id,
+          room_code: room.room_code,
+          status: responseRoom.status,
+        },
       });
 
       return responseRoom;
@@ -278,9 +295,9 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
       await assertProfileReady(input.actor.id, client);
 
@@ -309,11 +326,11 @@ export const matchRoomService = {
             challenge_visibility: input.visibility,
             challenge_platform: input.platform,
             challenge_region: input.region,
-            challenge_skill_level: input.skillLevel
+            challenge_skill_level: input.skillLevel,
           },
-          expiresAt: input.expiresAt
+          expiresAt: input.expiresAt,
         },
-        client
+        client,
       );
 
       await matchRoomQueries.createParticipant(
@@ -321,9 +338,9 @@ export const matchRoomService = {
           matchRoomId: room.id,
           userId: input.actor.id,
           slot: "player_a",
-          metadata: { creator: true, source: "challenge_marketplace" }
+          metadata: { creator: true, source: "challenge_marketplace" },
         },
-        client
+        client,
       );
 
       await matchRoomQueries.createStateEvent(
@@ -333,9 +350,12 @@ export const matchRoomService = {
           toStatus: "draft",
           actorUserId: input.actor.id,
           reason: "challenge_created",
-          metadata: { game_slug: input.gameSlug, ruleset_slug: input.rulesetSlug }
+          metadata: {
+            game_slug: input.gameSlug,
+            ruleset_slug: input.rulesetSlug,
+          },
         },
-        client
+        client,
       );
 
       const openedRoom = await matchRoomQueries.updateStatus(room.id, "open", client);
@@ -348,9 +368,9 @@ export const matchRoomService = {
           region: input.region,
           skillLevel: input.skillLevel,
           creatorTrustScore: creatorTrustScore(profile),
-          expiresAt: input.expiresAt ?? null
+          expiresAt: input.expiresAt ?? null,
         },
-        client
+        client,
       );
 
       await matchRoomQueries.createStateEvent(
@@ -360,9 +380,9 @@ export const matchRoomService = {
           toStatus: "open",
           actorUserId: input.actor.id,
           reason: "challenge_opened",
-          metadata: { challenge_id: challenge.id, room_code: room.room_code }
+          metadata: { challenge_id: challenge.id, room_code: room.room_code },
         },
-        client
+        client,
       );
 
       await realtimeEventService.emitForUsers(
@@ -372,9 +392,13 @@ export const matchRoomService = {
           entityType: "match_challenge",
           entityId: challenge.id,
           actorUserId: input.actor.id,
-          payload: { room_code: room.room_code, status: openedRoom.status, visibility: challenge.visibility }
+          payload: {
+            room_code: room.room_code,
+            status: openedRoom.status,
+            visibility: challenge.visibility,
+          },
         },
-        client
+        client,
       );
 
       if (challenge.visibility === "public") {
@@ -396,10 +420,10 @@ export const matchRoomService = {
               game_slug: input.gameSlug,
               platform: challenge.platform,
               region: challenge.region,
-              skill_level: challenge.skill_level
-            }
+              skill_level: challenge.skill_level,
+            },
           },
-          client
+          client,
         );
       }
 
@@ -409,7 +433,11 @@ export const matchRoomService = {
         event: "match_challenge.created",
         actor: input.actor,
         message: "Challenge created.",
-        metadata: { match_room_id: room.id, challenge_id: challenge.id, room_code: room.room_code }
+        metadata: {
+          match_room_id: room.id,
+          challenge_id: challenge.id,
+          room_code: room.room_code,
+        },
       });
 
       return { room: openedRoom, challenge };
@@ -425,14 +453,15 @@ export const matchRoomService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
+      await lockCandidateAssignment(actor.id, client);
       await appUserQueries.upsert(
         {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status
+          status: actor.status,
         },
-        client
+        client,
       );
       await assertProfileReady(actor.id, client);
 
@@ -440,6 +469,14 @@ export const matchRoomService = {
       if (!challenge) throw new AppError("Challenge was not found.", 404, "CHALLENGE_NOT_FOUND");
       if (challenge.creator_user_id === actor.id) {
         throw new AppError("You cannot accept your own challenge.", 409, "CHALLENGE_CREATOR_CANNOT_ACCEPT");
+      }
+      if (challenge.status === "accepted" && challenge.accepted_by_user_id === actor.id) {
+        const room = await matchRoomQueries.findByIdForUpdate(challenge.match_room_id, client);
+        const participant = room && (await matchRoomQueries.findParticipant(room.id, actor.id, client));
+        if (room && participant?.participant_status === "joined") {
+          await client.query("COMMIT");
+          return { room, participant, challenge };
+        }
       }
       if (challenge.status !== "open") {
         throw new AppError("This challenge is no longer open.", 409, "CHALLENGE_NOT_OPEN");
@@ -464,28 +501,35 @@ export const matchRoomService = {
         throw new AppError("This challenge is already full.", 409, "CHALLENGE_FULL");
       }
 
+      await assertCandidateUnassigned(actor.id, client);
+
       const participant = await matchRoomQueries.createParticipant(
         {
           matchRoomId: room.id,
           userId: actor.id,
           slot: "player_b",
-          metadata: { accepted_challenge: true, challenge_id: challenge.id }
+          metadata: { accepted_challenge: true, challenge_id: challenge.id },
+          fundingStatus: room.entry_amount_minor === 0 ? "approved" : "pending",
         },
-        client
+        client,
       );
-      const updatedRoom = await matchRoomQueries.updateStatus(room.id, "awaiting_funding", client);
+      const nextStatus = await formationStatus(room, client);
+      const updatedRoom = await matchRoomQueries.updateStatus(room.id, nextStatus, client);
       const acceptedChallenge = await challengeQueries.markAccepted(challenge.id, actor.id, client);
 
       await matchRoomQueries.createStateEvent(
         {
           matchRoomId: room.id,
           fromStatus: room.status,
-          toStatus: "awaiting_funding",
+          toStatus: nextStatus,
           actorUserId: actor.id,
           reason: "challenge_accepted",
-          metadata: { participant_id: participant.id, challenge_id: challenge.id }
+          metadata: {
+            participant_id: participant.id,
+            challenge_id: challenge.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -494,9 +538,13 @@ export const matchRoomService = {
           entityType: "match_challenge",
           entityId: challenge.id,
           actorUserId: actor.id,
-          payload: { room_code: room.room_code, participant_id: participant.id, status: updatedRoom.status }
+          payload: {
+            room_code: room.room_code,
+            participant_id: participant.id,
+            status: updatedRoom.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -505,7 +553,11 @@ export const matchRoomService = {
         event: "match_challenge.accepted",
         actor,
         message: "Challenge accepted.",
-        metadata: { match_room_id: room.id, challenge_id: challenge.id, room_code: room.room_code }
+        metadata: {
+          match_room_id: room.id,
+          challenge_id: challenge.id,
+          room_code: room.room_code,
+        },
       });
 
       return { room: updatedRoom, participant, challenge: acceptedChallenge };
@@ -535,9 +587,9 @@ export const matchRoomService = {
           toStatus: "open",
           actorUserId: actor.id,
           reason: "room_opened",
-          metadata: { room_code: room.room_code }
+          metadata: { room_code: room.room_code },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -546,9 +598,9 @@ export const matchRoomService = {
           entityType: "match_room",
           entityId: room.id,
           actorUserId: actor.id,
-          payload: { room_code: room.room_code, status: updated.status }
+          payload: { room_code: room.room_code, status: updated.status },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -557,7 +609,7 @@ export const matchRoomService = {
         event: "match_room.opened",
         actor,
         message: "Match room opened.",
-        metadata: { match_room_id: room.id, room_code: room.room_code }
+        metadata: { match_room_id: room.id, room_code: room.room_code },
       });
 
       return updated;
@@ -578,9 +630,9 @@ export const matchRoomService = {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status
+          status: actor.status,
         },
-        client
+        client,
       );
 
       const room = await matchRoomQueries.findByIdForUpdate(matchRoomId, client);
@@ -602,7 +654,11 @@ export const matchRoomService = {
 
       const unapprovedParticipant = joinedParticipants.find((participant) => participant.funding_status !== "approved");
       if (unapprovedParticipant) {
-        throw new AppError("All player funding must be approved before the match can start.", 409, "ROOM_FUNDING_NOT_APPROVED");
+        throw new AppError(
+          "All player funding must be approved before the match can start.",
+          409,
+          "ROOM_FUNDING_NOT_APPROVED",
+        );
       }
 
       const tournamentId = metadataString(room.metadata, "tournament_id");
@@ -612,7 +668,11 @@ export const matchRoomService = {
         const checkedInParticipantIds = new Set(checkIns.map((item) => item.participant_id));
         const missingCheckIn = joinedParticipants.find((participant) => !checkedInParticipantIds.has(participant.id));
         if (missingCheckIn) {
-          throw new AppError("Both tournament players must check in before the match can start.", 409, "TOURNAMENT_MATCH_CHECK_IN_REQUIRED");
+          throw new AppError(
+            "Both tournament players must check in before the match can start.",
+            409,
+            "TOURNAMENT_MATCH_CHECK_IN_REQUIRED",
+          );
         }
       }
 
@@ -624,15 +684,17 @@ export const matchRoomService = {
           metadata: {
             slot: actorParticipant.slot,
             room_status: room.status,
-            source: "player_match_workspace"
-          }
+            source: "player_match_workspace",
+          },
         },
-        client
+        client,
       );
 
       const confirmations = await matchRoomQueries.listStartConfirmations(room.id, client);
       const confirmedParticipantIds = new Set(confirmations.map((confirmation) => confirmation.participant_id));
-      const missingConfirmation = joinedParticipants.find((participant) => !confirmedParticipantIds.has(participant.id));
+      const missingConfirmation = joinedParticipants.find(
+        (participant) => !confirmedParticipantIds.has(participant.id),
+      );
 
       if (missingConfirmation) {
         await matchRoomQueries.createStateEvent(
@@ -646,10 +708,10 @@ export const matchRoomService = {
               participant_id: actorParticipant.id,
               start_confirmation_id: startConfirmation.id,
               confirmed_count: confirmations.length,
-              required_count: joinedParticipants.length
-            }
+              required_count: joinedParticipants.length,
+            },
           },
-          client
+          client,
         );
         await realtimeEventService.emitMatchRoomEvent(
           room.id,
@@ -663,10 +725,10 @@ export const matchRoomService = {
               participant_id: actorParticipant.id,
               confirmed_count: confirmations.length,
               required_count: joinedParticipants.length,
-              room_status: room.status
-            }
+              room_status: room.status,
+            },
           },
-          client
+          client,
         );
 
         await client.query("COMMIT");
@@ -678,8 +740,8 @@ export const matchRoomService = {
             match_room_id: room.id,
             participant_id: actorParticipant.id,
             confirmed_count: confirmations.length,
-            required_count: joinedParticipants.length
-          }
+            required_count: joinedParticipants.length,
+          },
         });
 
         return room;
@@ -698,10 +760,10 @@ export const matchRoomService = {
             start_confirmation_id: startConfirmation.id,
             confirmed_participant_ids: confirmations.map((confirmation) => confirmation.participant_id),
             tournament_id: tournamentId,
-            tournament_match_id: tournamentMatchId
-          }
+            tournament_match_id: tournamentMatchId,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -713,10 +775,10 @@ export const matchRoomService = {
           tournamentId: tournamentId ?? undefined,
           payload: {
             from_status: room.status,
-            to_status: updated.status
-          }
+            to_status: updated.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -727,8 +789,8 @@ export const matchRoomService = {
         metadata: {
           match_room_id: room.id,
           from_status: room.status,
-          to_status: updated.status
-        }
+          to_status: updated.status,
+        },
       });
 
       return updated;
@@ -742,25 +804,25 @@ export const matchRoomService = {
 
   joinRoomByCode: async (
     roomCode: string,
-    actor: AuthenticatedUser
+    actor: AuthenticatedUser,
   ): Promise<{ room: MatchRoom; participant: MatchParticipant }> => {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
+      await lockCandidateAssignment(actor.id, client);
       await appUserQueries.upsert(
         {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status
+          status: actor.status,
         },
-        client
+        client,
       );
       await assertProfileReady(actor.id, client);
 
       const room = await matchRoomQueries.findByCodeForUpdate(roomCode, client);
       if (!room) throw new AppError("Match room was not found.", 404, "MATCH_ROOM_NOT_FOUND");
-      assertRoomCanBeJoined(room);
       if (room.created_by_user_id === actor.id) {
         throw new AppError("Room creator cannot join their own room as opponent.", 409, "CREATOR_CANNOT_JOIN");
       }
@@ -770,6 +832,8 @@ export const matchRoomService = {
         await client.query("COMMIT");
         return { room, participant: existing };
       }
+      assertRoomCanBeJoined(room);
+      await assertCandidateUnassigned(actor.id, client);
 
       const joinedCount = await matchRoomQueries.countJoinedParticipants(room.id, client);
       if (joinedCount >= room.max_participants) {
@@ -781,22 +845,24 @@ export const matchRoomService = {
           matchRoomId: room.id,
           userId: actor.id,
           slot: "player_b",
-          metadata: { joined_by_code: true }
+          metadata: { joined_by_code: true },
+          fundingStatus: room.entry_amount_minor === 0 ? "approved" : "pending",
         },
-        client
+        client,
       );
 
-      const updatedRoom = await matchRoomQueries.updateStatus(room.id, "awaiting_funding", client);
+      const nextStatus = await formationStatus(room, client);
+      const updatedRoom = await matchRoomQueries.updateStatus(room.id, nextStatus, client);
       await matchRoomQueries.createStateEvent(
         {
           matchRoomId: room.id,
           fromStatus: room.status,
-          toStatus: "awaiting_funding",
+          toStatus: nextStatus,
           actorUserId: actor.id,
           reason: "opponent_joined",
-          metadata: { participant_id: participant.id }
+          metadata: { participant_id: participant.id },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -805,9 +871,13 @@ export const matchRoomService = {
           entityType: "match_participant",
           entityId: participant.id,
           actorUserId: actor.id,
-          payload: { room_code: room.room_code, participant_id: participant.id, status: updatedRoom.status }
+          payload: {
+            room_code: room.room_code,
+            participant_id: participant.id,
+            status: updatedRoom.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -815,7 +885,7 @@ export const matchRoomService = {
         event: "match_room.joined",
         actor,
         message: "Player joined match room.",
-        metadata: { match_room_id: room.id, room_code: room.room_code }
+        metadata: { match_room_id: room.id, room_code: room.room_code },
       });
 
       return { room: updatedRoom, participant };
@@ -836,9 +906,9 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status
+          status: input.actor.status,
         },
-        client
+        client,
       );
 
       const room = await matchRoomQueries.findByIdForUpdate(input.matchRoomId, client);
@@ -855,9 +925,9 @@ export const matchRoomService = {
           toStatus: input.toStatus,
           actorUserId: input.actor.id,
           reason: input.reason,
-          metadata: input.metadata
+          metadata: input.metadata,
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -866,9 +936,13 @@ export const matchRoomService = {
           entityType: "match_room",
           entityId: room.id,
           actorUserId: input.actor.id,
-          payload: { from_status: room.status, to_status: input.toStatus, reason: input.reason }
+          payload: {
+            from_status: room.status,
+            to_status: input.toStatus,
+            reason: input.reason,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -880,8 +954,8 @@ export const matchRoomService = {
           match_room_id: room.id,
           from_status: room.status,
           to_status: input.toStatus,
-          reason: input.reason
-        }
+          reason: input.reason,
+        },
       });
 
       return updated;
@@ -905,7 +979,7 @@ export const matchRoomService = {
       participants: shell.participants,
       events,
       tournament_match_check_ins: shell.tournament_match_check_ins,
-      start_confirmations: shell.start_confirmations
+      start_confirmations: shell.start_confirmations,
     };
   },
 
@@ -936,9 +1010,9 @@ export const matchRoomService = {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status
+          status: actor.status,
         },
-        client
+        client,
       );
 
       const room = await matchRoomQueries.findByIdForUpdate(matchRoomId, client);
@@ -949,7 +1023,11 @@ export const matchRoomService = {
         throw new AppError("This room is not linked to a tournament match.", 409, "ROOM_NOT_TOURNAMENT_MATCH");
       }
       if (!["funded", "active", "awaiting_results", "under_review"].includes(room.status)) {
-        throw new AppError("This tournament match is not ready for player check-in.", 409, "TOURNAMENT_MATCH_CHECK_IN_CLOSED");
+        throw new AppError(
+          "This tournament match is not ready for player check-in.",
+          409,
+          "TOURNAMENT_MATCH_CHECK_IN_CLOSED",
+        );
       }
 
       const participant = await matchRoomQueries.findParticipant(room.id, actor.id, client);
@@ -967,10 +1045,10 @@ export const matchRoomService = {
           metadata: {
             slot: participant.slot,
             room_status: room.status,
-            source: "player_match_workspace"
-          }
+            source: "player_match_workspace",
+          },
         },
-        client
+        client,
       );
 
       await matchRoomQueries.createStateEvent(
@@ -984,10 +1062,10 @@ export const matchRoomService = {
             tournament_id: tournamentId,
             tournament_match_id: tournamentMatchId,
             participant_id: participant.id,
-            check_in_id: checkIn.id
-          }
+            check_in_id: checkIn.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -1000,10 +1078,10 @@ export const matchRoomService = {
           payload: {
             tournament_match_id: tournamentMatchId,
             participant_id: participant.id,
-            room_status: room.status
-          }
+            room_status: room.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -1015,8 +1093,8 @@ export const matchRoomService = {
           tournament_id: tournamentId,
           tournament_match_id: tournamentMatchId,
           match_room_id: room.id,
-          participant_id: participant.id
-        }
+          participant_id: participant.id,
+        },
       });
 
       return { check_in: checkIn };
@@ -1026,5 +1104,5 @@ export const matchRoomService = {
     } finally {
       client.release();
     }
-  }
+  },
 };

@@ -1,114 +1,111 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import bs58 from "bs58";
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction
-} from "@solana/web3.js";
-import { dbPool } from "../config/db.js";
-import { surgeRewardEntitlementQueries, type SurgeRewardEntitlement } from "../db/queries/surgeRewardEntitlementQueries.js";
+import { PublicKey, SystemInstruction, SystemProgram, Transaction } from "@solana/web3.js";
+import type { PoolClient } from "pg";
 import type { AuthenticatedUser } from "../types/auth.js";
+import { dbPool } from "../config/db.js";
+import {
+  surgeRewardEntitlementQueries as queries,
+  type SurgeRewardEntitlement,
+} from "../db/queries/surgeRewardEntitlementQueries.js";
 import { AppError } from "../utils/AppError.js";
-import { realtimeEventService } from "./realtimeEventService.js";
-import { securityEventService } from "./securityEventService.js";
+import { assertSurgePayable, withSurgeEconomicLock } from "./surgeEconomicLock.js";
+import {
+  DEVNET_GENESIS,
+  surgeEconomicRuntime,
+  type SurgeEconomicRuntime,
+  type SurgeRpc,
+} from "./surgeEconomicRuntime.js";
 import { lockedRewardLamports } from "./surgeRewardPayoutPolicy.js";
+import { realtimeEventService } from "./realtimeEventService.js";
 
-const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
-const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-const E0_WALLET_RELATIVE_PATH = path.join("Skillsroom-Surge-E0-v0.1.4", "surge-proxy", "reward-wallet.json");
-
-type PayoutMetadata = Record<string, unknown> & {
-  payout_raw_transaction_base64?: string;
-  payout_blockhash?: string;
-  payout_last_valid_block_height?: number;
-  payout_bootstrap_lamports?: number;
-  payout_attempt_id?: string;
-};
-
-function rpcUrl() {
-  return process.env.SURGE_SOLANA_RPC_URL?.trim() || DEFAULT_DEVNET_RPC;
-}
-
-function rewardWalletPath() {
-  return process.env.SURGE_REWARD_WALLET_PATH?.trim() || path.join(os.homedir(), E0_WALLET_RELATIVE_PATH);
-}
-
-function parseSecretArray(raw: string) {
-  const parsed = JSON.parse(raw);
-  if (!Array.isArray(parsed) || parsed.length < 64) throw new Error("Reward payer secret must be a JSON byte array.");
-  return Uint8Array.from(parsed.map((value) => Number(value)));
-}
-
-function loadPayer() {
+const hash = (raw: Uint8Array) => createHash("sha256").update(raw).digest("hex");
+function wallet(value: string) {
   try {
-    const inline = process.env.SURGE_REWARD_SECRET_KEY?.trim();
-    if (inline) return Keypair.fromSecretKey(parseSecretArray(inline));
-    const file = rewardWalletPath();
-    if (!fs.existsSync(file)) {
-      throw new Error(`Reward payer file not found: ${file}`);
-    }
-    return Keypair.fromSecretKey(parseSecretArray(fs.readFileSync(file, "utf8")));
-  } catch (error) {
-    throw new AppError(
-      `Solana reward payer is not configured: ${error instanceof Error ? error.message : String(error)}`,
-      503,
-      "SURGE_SOLANA_PAYER_NOT_CONFIGURED"
-    );
-  }
-}
-
-function payoutConnection() {
-  return new Connection(rpcUrl(), "confirmed");
-}
-
-async function assertDevnet(connection: Connection) {
-  const genesis = await connection.getGenesisHash();
-  if (genesis !== DEVNET_GENESIS_HASH) {
-    throw new AppError("Surge E4 payout is locked to Solana devnet for this competition build.", 503, "SURGE_SOLANA_CLUSTER_NOT_DEVNET");
-  }
-}
-
-function parseWallet(walletAddress: string) {
-  try {
-    return new PublicKey(walletAddress.trim());
+    return new PublicKey(value.trim()).toBase58();
   } catch {
     throw new AppError("A valid Solana payout wallet is required.", 400, "SURGE_PAYOUT_WALLET_INVALID");
   }
 }
-
-function metadataOf(entitlement: SurgeRewardEntitlement) {
-  return (entitlement.metadata ?? {}) as PayoutMetadata;
+function checkedReservation(e: SurgeRewardEntitlement) {
+  const m = e.metadata;
+  if (
+    !e.transaction_signature ||
+    !e.wallet_address ||
+    typeof m.payout_raw_transaction_base64 !== "string" ||
+    typeof m.payout_blockhash !== "string" ||
+    !Number.isSafeInteger(m.payout_last_valid_block_height)
+  )
+    throw new AppError("Payout needs transaction-identity reconciliation.", 409, "SURGE_PAYOUT_RESERVATION_INVALID");
+  try {
+    const raw = Buffer.from(m.payout_raw_transaction_base64, "base64"),
+      tx = Transaction.from(raw);
+    const signature = tx.signature && bs58.encode(tx.signature);
+    const reward = lockedRewardLamports(e.reward_lamports);
+    const bootstrap = Number(m.payout_bootstrap_lamports ?? 0);
+    if (
+      !Number.isSafeInteger(bootstrap) ||
+      bootstrap < 0 ||
+      !tx.verifySignatures() ||
+      signature !== e.transaction_signature ||
+      hash(raw) !== m.payout_raw_transaction_sha256 ||
+      tx.recentBlockhash !== m.payout_blockhash ||
+      tx.feePayer?.toBase58() !== m.payout_payer
+    )
+      throw new Error("identity");
+    if (tx.instructions.length !== (bootstrap > 0 ? 2 : 1)) throw new Error("instruction count");
+    tx.instructions.forEach((instruction, index) => {
+      const transfer = SystemInstruction.decodeTransfer(instruction);
+      const amount = bootstrap > 0 && index === 0 ? bootstrap : reward;
+      if (
+        transfer.fromPubkey.toBase58() !== m.payout_payer ||
+        transfer.toPubkey.toBase58() !== e.wallet_address ||
+        BigInt(transfer.lamports) !== BigInt(amount)
+      )
+        throw new Error("transfer");
+    });
+    return {
+      raw,
+      rawHash: hash(raw),
+      signature: e.transaction_signature,
+      lastValidHeight: Number(m.payout_last_valid_block_height),
+    };
+  } catch {
+    throw new AppError(
+      "Reserved transaction does not match the locked reward.",
+      409,
+      "SURGE_PAYOUT_RESERVATION_INVALID",
+    );
+  }
 }
 
-async function markPaid(entitlement: SurgeRewardEntitlement, actor: AuthenticatedUser) {
-  const client = await dbPool.connect();
-  try {
+export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = surgeEconomicRuntime) {
+  async function metadata(client: PoolClient, e: SurgeRewardEntitlement, patch: Record<string, unknown>) {
+    const updated = (
+      await client.query<SurgeRewardEntitlement>(
+        "UPDATE surge_reward_entitlements SET metadata=metadata||$2::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *",
+        [e.id, JSON.stringify(patch)],
+      )
+    ).rows[0];
+    if (!updated) throw new AppError("Reserved entitlement disappeared.", 409, "SURGE_PAYOUT_RESERVATION_INVALID");
+    return updated;
+  }
+  async function finalize(client: PoolClient, e: SurgeRewardEntitlement, commitment: string, actor: AuthenticatedUser) {
     await client.query("BEGIN");
-    const paid = await surgeRewardEntitlementQueries.markPaidIfPending(
+    const paid = await queries.markPaidIfPending(
       {
-        entitlementId: entitlement.id,
-        transactionSignature: entitlement.transaction_signature!,
+        entitlementId: e.id,
+        transactionSignature: e.transaction_signature!,
         metadata: {
-          payout_confirmed_commitment: "confirmed",
-          payout_confirmed_at: new Date().toISOString(),
-          payout_exact_locked_lamports: entitlement.reward_lamports
-        }
+          payout_confirmed_commitment: commitment,
+          payout_confirmed_at: runtime.now().toISOString(),
+          payout_reconciliation_state: "confirmed",
+          payout_exact_locked_lamports: e.reward_lamports,
+        },
       },
-      client
+      client,
     );
-    if (!paid) {
-      const current = await surgeRewardEntitlementQueries.findByIdForRecipientForUpdate(entitlement.id, actor.id, client);
-      if (current?.status === "paid" && current.transaction_signature === entitlement.transaction_signature) {
-        await client.query("COMMIT");
-        return current;
-      }
-      throw new AppError("Payout confirmation could not be finalized.", 409, "SURGE_PAYOUT_FINALIZE_RACE");
-    }
+    if (!paid) throw new AppError("Payout confirmation conflict.", 409, "SURGE_PAYOUT_FINALIZE_RACE");
     await realtimeEventService.emitMatchRoomEvent(
       paid.match_room_id,
       {
@@ -121,223 +118,248 @@ async function markPaid(entitlement: SurgeRewardEntitlement, actor: Authenticate
           wallet_address: paid.wallet_address,
           transaction_signature: paid.transaction_signature,
           paid_at: paid.paid_at,
-          cluster: "devnet"
-        }
+          commitment,
+        },
       },
-      client
+      client,
     );
     await client.query("COMMIT");
-    await securityEventService.record({
-      event: "surge.reward.paid",
-      actor,
-      message: "Locked Surge reward paid on Solana devnet.",
-      metadata: {
-        surge_reward_entitlement_id: paid.id,
-        match_room_id: paid.match_room_id,
-        reward_lamports: paid.reward_lamports,
-        wallet_address: paid.wallet_address,
-        transaction_signature: paid.transaction_signature,
-        cluster: "devnet"
-      }
+    await runtime.checkpoint("payout.paidCommitted", {
+      entitlementId: e.id,
+      signature: e.transaction_signature!,
     });
     return paid;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
   }
-}
-
-async function resumeReservedPayout(entitlement: SurgeRewardEntitlement, actor: AuthenticatedUser) {
-  if (!entitlement.transaction_signature || !entitlement.wallet_address) {
-    throw new AppError("Reserved payout is missing transaction identity.", 409, "SURGE_PAYOUT_RESERVATION_INVALID");
-  }
-  const metadata = metadataOf(entitlement);
-  const rawBase64 = typeof metadata.payout_raw_transaction_base64 === "string" ? metadata.payout_raw_transaction_base64 : null;
-  const blockhash = typeof metadata.payout_blockhash === "string" ? metadata.payout_blockhash : null;
-  const lastValidBlockHeight = Number(metadata.payout_last_valid_block_height);
-  if (!rawBase64 || !blockhash || !Number.isFinite(lastValidBlockHeight)) {
-    throw new AppError("Reserved payout is missing its signed transaction witness.", 409, "SURGE_PAYOUT_RESERVATION_INVALID");
-  }
-
-  const connection = payoutConnection();
-  await assertDevnet(connection);
-  const signature = entitlement.transaction_signature;
-  const existing = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
-  if (existing?.err) throw new AppError("Reserved Solana payout failed on-chain.", 502, "SURGE_PAYOUT_CHAIN_FAILED");
-  if (existing?.confirmationStatus === "confirmed" || existing?.confirmationStatus === "finalized") {
-    return { entitlement: await markPaid(entitlement, actor), reused: true, broadcast: false };
-  }
-
-  const currentHeight = await connection.getBlockHeight("confirmed");
-  if (currentHeight > lastValidBlockHeight) {
-    throw new AppError(
-      "The reserved payout transaction expired before confirmation. Recovery is required before creating a replacement transaction.",
-      409,
-      "SURGE_PAYOUT_BLOCKHASH_EXPIRED"
-    );
-  }
-
-  const raw = Buffer.from(rawBase64, "base64");
-  let sentSignature: string;
-  try {
-    sentSignature = await connection.sendRawTransaction(raw, {
-      skipPreflight: false,
-      preflightCommitment: "confirmed",
-      maxRetries: 5
+  async function reconcile(client: PoolClient, e: SurgeRewardEntitlement, rpc: SurgeRpc, actor: AuthenticatedUser) {
+    const status = (
+      await rpc.getSignatureStatuses([e.transaction_signature!], {
+        searchTransactionHistory: true,
+      })
+    ).value[0];
+    if (status?.err) {
+      e = await metadata(client, e, {
+        payout_reconciliation_state: "chain_failed",
+        payout_chain_error: status.err,
+      });
+      return { e, final: false, terminal: true };
+    }
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
+      await runtime.checkpoint("payout.confirmedObserved", {
+        entitlementId: e.id,
+        signature: e.transaction_signature!,
+      });
+      return {
+        e: await finalize(client, e, status.confirmationStatus, actor),
+        final: true,
+        terminal: false,
+      };
+    }
+    const height = await rpc.getBlockHeight("confirmed");
+    e = await metadata(client, e, {
+      payout_reconciliation_state:
+        height > Number(e.metadata.payout_last_valid_block_height) ? "expired_unknown" : "awaiting_confirmation",
+      payout_last_observed_height: height,
+      payout_last_reconciled_at: runtime.now().toISOString(),
     });
-  } catch (error) {
-    const afterError = (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0];
-    if (!(afterError?.confirmationStatus === "confirmed" || afterError?.confirmationStatus === "finalized")) {
-      throw new AppError(
-        `Solana payout broadcast failed: ${error instanceof Error ? error.message : String(error)}`,
-        502,
-        "SURGE_PAYOUT_BROADCAST_FAILED"
-      );
-    }
-    sentSignature = signature;
+    return {
+      e,
+      final: false,
+      terminal: height > Number(e.metadata.payout_last_valid_block_height),
+    };
   }
-  if (sentSignature !== signature) {
-    throw new AppError("Solana returned a different signature for the reserved transaction.", 502, "SURGE_PAYOUT_SIGNATURE_MISMATCH");
-  }
-
-  const confirmation = await connection.confirmTransaction(
-    { signature, blockhash, lastValidBlockHeight },
-    "confirmed"
-  );
-  if (confirmation.value.err) throw new AppError("Solana payout transaction failed.", 502, "SURGE_PAYOUT_CHAIN_FAILED");
-  return { entitlement: await markPaid(entitlement, actor), reused: true, broadcast: true };
-}
-
-export const surgeRewardPayoutService = {
-  payEntitlement: async (entitlementId: string, walletAddress: string, actor: AuthenticatedUser) => {
-    const requestedWallet = parseWallet(walletAddress).toBase58();
-    const before = await surgeRewardEntitlementQueries.findByIdForRecipient(entitlementId, actor.id);
-    if (!before) throw new AppError("Reward entitlement was not found.", 404, "SURGE_REWARD_ENTITLEMENT_NOT_FOUND");
-
-    if (before.status === "paid") {
-      if (before.wallet_address !== requestedWallet) {
-        throw new AppError("This reward was already paid to its bound wallet.", 409, "SURGE_PAYOUT_WALLET_ALREADY_BOUND");
+  async function execute(id: string, walletAddress: string, actor: AuthenticatedUser, queryOnly: boolean) {
+    const requested = wallet(walletAddress);
+    await runtime.checkpoint("payout.beforeLock", { entitlementId: id });
+    return withSurgeEconomicLock(id, actor.id, async (client) => {
+      let e = (await queries.findByIdForRecipient(id, actor.id, client))!;
+      if ((e.status === "paid" || e.status === "payout_pending") && e.wallet_address !== requested)
+        throw new AppError("This payout is bound to another wallet.", 409, "SURGE_PAYOUT_WALLET_ALREADY_BOUND");
+      if (e.status === "paid") return { entitlement: e, reused: true, broadcast: false };
+      if (e.status !== "quoted" && e.status !== "payout_pending")
+        throw new AppError("A locked quote is required before payout.", 409, "SURGE_PAYOUT_NOT_QUOTED");
+      const reused = e.status === "payout_pending";
+      if (e.status === "quoted") {
+        await assertSurgePayable(id, actor.id, client);
+        if (queryOnly) return { entitlement: e, reused: true, broadcast: false };
+        if (!e.quote_price_usd || !e.quote_timestamp || !e.reward_lamports)
+          throw new AppError("Locked quote is incomplete.", 409, "SURGE_PAYOUT_QUOTE_INCOMPLETE");
       }
-      return { entitlement: before, reused: true, broadcast: false };
-    }
-    if (before.status === "payout_pending") {
-      if (before.wallet_address !== requestedWallet) {
-        throw new AppError("A payout transaction is already bound to a different wallet.", 409, "SURGE_PAYOUT_WALLET_ALREADY_BOUND");
-      }
-      return resumeReservedPayout(before, actor);
-    }
-    if (before.status !== "quoted") {
-      throw new AppError("CoinGecko must lock the reward amount before Solana payout.", 409, "SURGE_PAYOUT_NOT_QUOTED");
-    }
-    if (!before.quote_price_usd || !before.quote_timestamp || !before.reward_lamports) {
-      throw new AppError("The quoted entitlement is missing its immutable CoinGecko snapshot.", 409, "SURGE_PAYOUT_QUOTE_INCOMPLETE");
-    }
-
-    const rewardLamports = lockedRewardLamports(before.reward_lamports);
-    const connection = payoutConnection();
-    await assertDevnet(connection);
-    const payer = loadPayer();
-    const recipient = new PublicKey(requestedWallet);
-    const latest = await connection.getLatestBlockhash("confirmed");
-    const recipientInfo = await connection.getAccountInfo(recipient, "confirmed");
-    const bootstrapLamports = recipientInfo ? 0 : await connection.getMinimumBalanceForRentExemption(0, "confirmed");
-    const payerBalance = await connection.getBalance(payer.publicKey, "confirmed");
-    const conservativeFeeLamports = 10_000;
-    if (payerBalance < rewardLamports + bootstrapLamports + conservativeFeeLamports) {
-      throw new AppError("The Surge devnet reward payer has insufficient SOL.", 503, "SURGE_PAYOUT_PAYER_INSUFFICIENT");
-    }
-
-    const transaction = new Transaction({
-      feePayer: payer.publicKey,
-      recentBlockhash: latest.blockhash
-    });
-    if (bootstrapLamports > 0) {
-      transaction.add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: recipient, lamports: bootstrapLamports }));
-    }
-    transaction.add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: recipient, lamports: rewardLamports }));
-    transaction.sign(payer);
-    const signatureBytes = transaction.signatures[0]?.signature;
-    if (!signatureBytes) throw new AppError("Could not sign the Solana payout transaction.", 500, "SURGE_PAYOUT_SIGN_FAILED");
-    const signature = bs58.encode(signatureBytes);
-    const rawTransaction = transaction.serialize().toString("base64");
-    const attemptId = randomUUID();
-
-    const client = await dbPool.connect();
-    let reserved: SurgeRewardEntitlement | null = null;
-    let concurrentState: SurgeRewardEntitlement | null = null;
-    try {
-      await client.query("BEGIN");
-      const locked = await surgeRewardEntitlementQueries.findByIdForRecipientForUpdate(entitlementId, actor.id, client);
-      if (!locked) throw new AppError("Reward entitlement was not found.", 404, "SURGE_REWARD_ENTITLEMENT_NOT_FOUND");
-      if (locked.status !== "quoted") {
-        if (locked.status !== "payout_pending" && locked.status !== "paid") {
-          throw new AppError("Reward is not available for payout.", 409, "SURGE_PAYOUT_NOT_AVAILABLE");
-        }
-        if (locked.wallet_address !== requestedWallet) {
-          throw new AppError("Payout is already bound to a different wallet.", 409, "SURGE_PAYOUT_WALLET_ALREADY_BOUND");
-        }
-        concurrentState = locked;
-        await client.query("COMMIT");
-      } else {
-        if (locked.reward_lamports !== before.reward_lamports) {
-          throw new AppError("Locked reward amount changed unexpectedly.", 409, "SURGE_PAYOUT_LOCK_MISMATCH");
-        }
-
-        reserved = await surgeRewardEntitlementQueries.reservePayoutIfQuoted(
-        {
-          entitlementId,
-          walletAddress: requestedWallet,
-          transactionSignature: signature,
-          metadata: {
-            payout_attempt_id: attemptId,
-            payout_cluster: "devnet",
-            payout_rpc_url_redacted: new URL(rpcUrl()).host,
-            payout_payer: payer.publicKey.toBase58(),
-            payout_exact_locked_lamports: String(rewardLamports),
-            payout_bootstrap_lamports: bootstrapLamports,
-            payout_blockhash: latest.blockhash,
-            payout_last_valid_block_height: latest.lastValidBlockHeight,
-            payout_raw_transaction_base64: rawTransaction,
-            payout_idempotency_law: "persist_signed_transaction_before_broadcast"
-          }
-        },
-        client
-      );
-        if (!reserved) throw new AppError("Payout reservation lost a concurrent race.", 409, "SURGE_PAYOUT_RESERVATION_RACE");
-        await realtimeEventService.emitMatchRoomEvent(
-          reserved.match_room_id,
-          {
-            eventType: "surge.reward.payout.reserved",
-            entityType: "surge_reward_entitlement",
-            entityId: reserved.id,
-            actorUserId: actor.id,
-            payload: {
-              reward_lamports: reserved.reward_lamports,
-              wallet_address: reserved.wallet_address,
-              transaction_signature: reserved.transaction_signature,
-              payout_attempt_id: attemptId,
-              cluster: "devnet"
-            }
-          },
-          client
+      const rpc = runtime.chain();
+      if ((await rpc.getGenesisHash()) !== DEVNET_GENESIS)
+        throw new AppError("Payout is restricted to Solana devnet.", 503, "SURGE_SOLANA_CLUSTER_NOT_DEVNET");
+      if (e.status === "quoted") {
+        const payer = runtime.payer(),
+          recipient = new PublicKey(requested),
+          amount = lockedRewardLamports(e.reward_lamports);
+        const latest = await rpc.getLatestBlockhash("confirmed");
+        const bootstrap = (await rpc.getAccountInfo(recipient, "confirmed"))
+          ? 0
+          : await rpc.getMinimumBalanceForRentExemption(0, "confirmed");
+        if ((await rpc.getBalance(payer.publicKey, "confirmed")) < amount + bootstrap + 10_000)
+          throw new AppError(
+            "The isolated E5 signer has insufficient devnet SOL.",
+            503,
+            "SURGE_PAYOUT_PAYER_INSUFFICIENT",
+          );
+        const tx = new Transaction({
+          feePayer: payer.publicKey,
+          recentBlockhash: latest.blockhash,
+        });
+        if (bootstrap > 0)
+          tx.add(
+            SystemProgram.transfer({
+              fromPubkey: payer.publicKey,
+              toPubkey: recipient,
+              lamports: bootstrap,
+            }),
+          );
+        tx.add(
+          SystemProgram.transfer({
+            fromPubkey: payer.publicKey,
+            toPubkey: recipient,
+            lamports: amount,
+          }),
         );
+        tx.sign(payer);
+        const raw = tx.serialize(),
+          signature = bs58.encode(tx.signature!);
+        await runtime.checkpoint("payout.signed", {
+          entitlementId: id,
+          signature,
+          rawHash: hash(raw),
+        });
+        await client.query("BEGIN");
+        await assertSurgePayable(id, actor.id, client);
+        const reserved = await queries.reservePayoutIfQuoted(
+          {
+            entitlementId: id,
+            walletAddress: requested,
+            transactionSignature: signature,
+            metadata: {
+              payout_attempt_id: randomUUID(),
+              payout_cluster: "devnet",
+              payout_payer: payer.publicKey.toBase58(),
+              payout_exact_locked_lamports: String(amount),
+              payout_bootstrap_lamports: bootstrap,
+              payout_blockhash: latest.blockhash,
+              payout_last_valid_block_height: latest.lastValidBlockHeight,
+              payout_raw_transaction_base64: raw.toString("base64"),
+              payout_raw_transaction_sha256: hash(raw),
+              payout_broadcast_state: "reserved",
+            },
+          },
+          client,
+        );
+        if (!reserved) throw new AppError("Payout reservation conflict.", 409, "SURGE_PAYOUT_RESERVATION_RACE");
+        await runtime.checkpoint("payout.reservationWritten", { entitlementId: id, signature, rawHash: hash(raw) });
         await client.query("COMMIT");
+        e = reserved;
+        await runtime.checkpoint("payout.reserved", {
+          entitlementId: id,
+          signature,
+          rawHash: hash(raw),
+        });
       }
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-
-    if (concurrentState) {
-      return concurrentState.status === "paid"
-        ? { entitlement: concurrentState, reused: true, broadcast: false }
-        : resumeReservedPayout(concurrentState, actor);
-    }
-    if (!reserved) throw new AppError("Payout reservation was not created.", 409, "SURGE_PAYOUT_RESERVATION_RACE");
-    return resumeReservedPayout(reserved, actor);
+      const reservation = checkedReservation(e);
+      const prior = await reconcile(client, e, rpc, actor);
+      e = prior.e;
+      if (prior.final) return { entitlement: e, reused: true, broadcast: false };
+      // A discovered historical effect may finalize even after revocation; no new effect is authorized.
+      try {
+        await assertSurgePayable(id, actor.id, client);
+      } catch (error) {
+        await metadata(client, e, {
+          payout_reconciliation_state: "authorization_held",
+        });
+        throw error;
+      }
+      if (queryOnly || prior.terminal || e.metadata.payout_broadcast_state !== "reserved")
+        return { entitlement: e, reused: true, broadcast: false };
+      await runtime.authorizeBroadcast(String(e.metadata.payout_payer));
+      // Persist ambiguity BEFORE sending, while the same session lock excludes revocation.
+      e = await metadata(client, e, {
+        payout_broadcast_state: "attempting",
+        payout_broadcast_started_at: runtime.now().toISOString(),
+      });
+      await runtime.checkpoint("payout.broadcastIntentCommitted", {
+        entitlementId: id,
+        signature: reservation.signature,
+        rawHash: reservation.rawHash,
+      });
+      let returned: string;
+      try {
+        returned = await rpc.sendRawTransaction(reservation.raw, {
+          skipPreflight: false,
+          preflightCommitment: "confirmed",
+          maxRetries: 0,
+        });
+      } catch {
+        const recovered = await reconcile(client, e, rpc, actor);
+        if (recovered.final) return { entitlement: recovered.e, reused, broadcast: true };
+        throw new AppError(
+          "Broadcast outcome is uncertain. Reconcile this reserved signature; do not create another payment.",
+          502,
+          "SURGE_PAYOUT_RECONCILIATION_REQUIRED",
+        );
+      }
+      await runtime.checkpoint("payout.broadcastReturned", {
+        entitlementId: id,
+        signature: reservation.signature,
+        rawHash: reservation.rawHash,
+      });
+      if (returned !== reservation.signature) {
+        await metadata(client, e, {
+          payout_reconciliation_state: "signature_mismatch",
+        });
+        throw new AppError(
+          "RPC returned a different signature. Reconcile the original reserved identity.",
+          502,
+          "SURGE_PAYOUT_SIGNATURE_MISMATCH",
+        );
+      }
+      e = await metadata(client, e, { payout_broadcast_state: "submitted" });
+      const result = await reconcile(client, e, rpc, actor);
+      return { entitlement: result.e, reused, broadcast: true };
+    });
   }
-};
+  return {
+    payEntitlement: (id: string, destination: string, actor: AuthenticatedUser) =>
+      execute(id, destination, actor, false),
+    reconcileEntitlement: async (id: string, actor: AuthenticatedUser) => {
+      const e = await queries.findByIdForRecipient(id, actor.id);
+      if (!e?.wallet_address) throw new AppError("No reserved payout exists.", 409, "SURGE_PAYOUT_NOT_RESERVED");
+      return execute(id, e.wallet_address, actor, true);
+    },
+    reconcilePending: async (limit = 20) => {
+      const rows = (
+        await dbPool.query<SurgeRewardEntitlement>(
+          "SELECT * FROM surge_reward_entitlements WHERE status='payout_pending' ORDER BY updated_at LIMIT $1",
+          [Math.min(100, Math.max(1, limit))],
+        )
+      ).rows;
+      const results = [];
+      for (const row of rows) {
+        try {
+          results.push(
+            await execute(
+              row.id,
+              row.wallet_address!,
+              {
+                id: row.recipient_user_id,
+                role: "player",
+                status: "active",
+                provider: "system",
+                emailVerified: true,
+              },
+              true,
+            ),
+          );
+        } catch {
+          results.push({ id: row.id, reconciliation: "held" });
+        }
+      }
+      return results;
+    },
+  };
+}
+export const surgeRewardPayoutService = createSurgeRewardPayoutService();

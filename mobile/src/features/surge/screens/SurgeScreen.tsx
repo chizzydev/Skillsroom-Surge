@@ -365,6 +365,13 @@ export function SurgeScreen() {
       </SurfaceCard>
 
       {notice ? <FormNotice tone={notice.tone} message={notice.message} /> : null}
+      <AppButton
+        variant="secondary"
+        disabled={walletBusy || payoutMutation.isPending}
+        onPress={() => void useAuthStore.getState().signOut()}
+      >
+        Sign out
+      </AppButton>
       {params.walletInterrupted === '1' && !notice ? (
         <FormNotice
           tone="info"
@@ -383,6 +390,20 @@ export function SurgeScreen() {
           </Text>
         </SurfaceCard>
       ) : null}
+      {(surgeQuery.data?.assignments ?? []).map((room) => (
+        <SurfaceCard key={room.id}>
+          <Text style={styles.title}>{room.title || 'Your Surge match'}</Text>
+          <Text style={styles.copy}>
+            Room {room.room_code} · {room.status}
+          </Text>
+          <AppButton
+            variant="secondary"
+            onPress={() => router.push({ pathname: '/(app)/match-results', params: { room: room.id } })}
+          >
+            Result &amp; evidence
+          </AppButton>
+        </SurfaceCard>
+      ))}
       {demands
         .filter((demand) => demand.status === 'matched')
         .map((demand) => (
@@ -696,6 +717,7 @@ export function SurgeScreen() {
           <Text style={styles.empty}>No paid qualified Surge activity has earned a reward yet.</Text>
         ) : null}
         {rewardEntitlements.map((e) => {
+          const held = Boolean(e.authorization_status && e.authorization_status !== 'eligible')
           let payoutProblem: string | null = null
           try {
             payoutRecipient({
@@ -726,6 +748,12 @@ export function SurgeScreen() {
                 <Text style={styles.readyTime}>{e.room_code}</Text>
               </View>
               <Text style={styles.offerTitle}>{rewardUsd(e.reference_reward_usd)} reference reward</Text>
+              {held ? (
+                <FormNotice
+                  tone="warning"
+                  message={`Reward authorization is ${e.authorization_status}. No new payout can be sent; an existing signature can still be reconciled.`}
+                />
+              ) : null}
               {e.status === 'pending_quote' ? (
                 <>
                   <Text style={styles.copy}>
@@ -733,7 +761,7 @@ export function SurgeScreen() {
                   </Text>
                   <AppButton
                     loading={quoteMutation.isPending}
-                    disabled={surgeQuery.isError || payoutMutation.isPending}
+                    disabled={held || surgeQuery.isError || payoutMutation.isPending}
                     onPress={() => quoteMutation.mutate(e.id)}
                   >
                     Lock CoinGecko quote
@@ -755,7 +783,9 @@ export function SurgeScreen() {
                       {payoutProblem ? <Text style={styles.copy}>{payoutProblem}</Text> : null}
                       <AppButton
                         loading={payoutMutation.isPending}
-                        disabled={Boolean(payoutProblem) || walletBusy || surgeQuery.isError || quoteMutation.isPending}
+                        disabled={
+                          held || Boolean(payoutProblem) || walletBusy || surgeQuery.isError || quoteMutation.isPending
+                        }
                         onPress={() => payoutMutation.mutate(e.id)}
                       >
                         Pay exact locked SOL
@@ -765,7 +795,8 @@ export function SurgeScreen() {
                   {e.status === 'payout_pending' ? (
                     <>
                       <Text style={styles.copy}>
-                        Payout is pending. Retry resumes the reserved transaction for its bound wallet.
+                        Payout is pending. Retry checks the original reserved signature. An uncertain payment is held
+                        for reconciliation.
                       </Text>
                       {payoutProblem ? <Text style={styles.copy}>{payoutProblem}</Text> : null}
                       <AppButton

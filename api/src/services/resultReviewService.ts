@@ -13,7 +13,7 @@ import type {
   ResultProofRequestTarget,
   ResultClaimStatus,
   ResultReviewDecision,
-  UserNotification
+  UserNotification,
 } from "../types/domain.js";
 import type { AuthenticatedUser } from "../types/auth.js";
 import { AppError } from "../utils/AppError.js";
@@ -23,12 +23,13 @@ import { realtimeEventService } from "./realtimeEventService.js";
 import { securityEventService } from "./securityEventService.js";
 import { settlementService } from "./settlementService.js";
 import { surgeQualificationService } from "./surgeQualificationService.js";
+import { lockQualificationForDecision } from "./surgeEconomicLock.js";
 import { tournamentService } from "./tournamentService.js";
 import { scheduleNotificationEmails } from "./emailNotificationService.js";
 import {
   assertClaimCanBeReviewed,
   RESULT_RESPONSE_REMINDER_LEAD_HOURS,
-  RESULT_RESPONSE_WINDOW_HOURS
+  RESULT_RESPONSE_WINDOW_HOURS,
 } from "./resultClaimPolicy.js";
 
 const operatorRoles = new Set(["moderator", "admin", "owner"]);
@@ -39,7 +40,7 @@ const AUTOMATED_RESULT_ACTOR: AuthenticatedUser = {
   emailVerified: true,
   role: "owner",
   status: "active",
-  provider: "system"
+  provider: "system",
 };
 const AUTOMATED_NO_RESPONSE_NOTE = "Awarded automatically after the opponent missed the 24-hour response window.";
 
@@ -115,27 +116,44 @@ function responseDueLabel(value?: string | null) {
   return new Date(value).toLocaleString("en-NG", {
     dateStyle: "medium",
     timeStyle: "short",
-    timeZone: "Africa/Lagos"
+    timeZone: "Africa/Lagos",
   });
 }
 
-function opponentParticipants(participants: MatchParticipant[], claim: { claimant_participant_id: string; claimed_winner_participant_id: string }) {
-  return participants.filter((participant) =>
-    participant.participant_status === "joined" &&
-    participant.id !== claim.claimant_participant_id &&
-    participant.id !== claim.claimed_winner_participant_id
+function opponentParticipants(
+  participants: MatchParticipant[],
+  claim: {
+    claimant_participant_id: string;
+    claimed_winner_participant_id: string;
+  },
+) {
+  return participants.filter(
+    (participant) =>
+      participant.participant_status === "joined" &&
+      participant.id !== claim.claimant_participant_id &&
+      participant.id !== claim.claimed_winner_participant_id,
   );
 }
 
 function proofRequestTargetParticipants(
   participants: MatchParticipant[],
-  claim: { claimant_participant_id: string; claimed_winner_participant_id: string },
-  target: ResultProofRequestTarget
+  claim: {
+    claimant_participant_id: string;
+    claimed_winner_participant_id: string;
+  },
+  target: ResultProofRequestTarget,
 ) {
   const joined = participants.filter((participant) => participant.participant_status === "joined");
   const claimant = joined.find((participant) => participant.id === claim.claimant_participant_id);
   const opponents = joined.filter((participant) => participant.id !== claim.claimant_participant_id);
-  const requested = target === "claimant" ? (claimant ? [claimant] : []) : target === "opponent" ? opponents : [claimant, ...opponents].filter((item): item is MatchParticipant => Boolean(item));
+  const requested =
+    target === "claimant"
+      ? claimant
+        ? [claimant]
+        : []
+      : target === "opponent"
+        ? opponents
+        : [claimant, ...opponents].filter((item): item is MatchParticipant => Boolean(item));
   return [...new Map(requested.map((participant) => [participant.id, participant])).values()];
 }
 
@@ -150,7 +168,7 @@ async function createNotificationAndRealtime(
     matchRoomId: string;
     metadata?: Record<string, unknown>;
   },
-  client: Queryable
+  client: Queryable,
 ) {
   const notification = await communityQueries.createNotification(
     {
@@ -161,9 +179,9 @@ async function createNotificationAndRealtime(
       actionUrl: input.actionUrl,
       notificationType: input.notificationType,
       matchRoomId: input.matchRoomId,
-      metadata: input.metadata
+      metadata: input.metadata,
     },
-    client
+    client,
   );
   await realtimeEventService.emitNotificationCreated(notification, input.actorUserId ?? null, undefined, client);
   return notification;
@@ -172,9 +190,14 @@ async function createNotificationAndRealtime(
 async function notifyOpponentsOfResultClaim(
   room: MatchRoom,
   participants: MatchParticipant[],
-  claim: { id: string; claimant_participant_id: string; claimed_winner_participant_id: string; opponent_response_due_at?: string | null },
+  claim: {
+    id: string;
+    claimant_participant_id: string;
+    claimed_winner_participant_id: string;
+    opponent_response_due_at?: string | null;
+  },
   actorUserId: string,
-  client: Queryable
+  client: Queryable,
 ) {
   const opponents = opponentParticipants(participants, claim);
   const notifications: UserNotification[] = [];
@@ -190,17 +213,20 @@ async function notifyOpponentsOfResultClaim(
         matchRoomId: room.id,
         metadata: {
           result_claim_id: claim.id,
-          opponent_response_due_at: claim.opponent_response_due_at ?? null
-        }
+          opponent_response_due_at: claim.opponent_response_due_at ?? null,
+        },
       },
-      client
+      client,
     );
     notifications.push(notification);
   }
   return notifications;
 }
 
-async function enqueueResultResponseDeadlineCheck(claim: { id: string; opponent_response_due_at?: string | null }, client: Queryable) {
+async function enqueueResultResponseDeadlineCheck(
+  claim: { id: string; opponent_response_due_at?: string | null },
+  client: Queryable,
+) {
   if (!claim.opponent_response_due_at) return;
   await internalJobService.enqueue(
     {
@@ -209,9 +235,9 @@ async function enqueueResultResponseDeadlineCheck(claim: { id: string; opponent_
       priority: 60,
       idempotencyKey: `result-claim-response-due:${claim.id}`,
       runAfter: new Date(claim.opponent_response_due_at),
-      maxAttempts: 8
+      maxAttempts: 8,
     },
-    client
+    client,
   );
 }
 
@@ -223,13 +249,16 @@ async function enqueueResultProofRequestDeadlineCheck(proofRequest: { id: string
       priority: 60,
       idempotencyKey: `result-proof-request-due:${proofRequest.id}`,
       runAfter: new Date(proofRequest.due_at),
-      maxAttempts: 8
+      maxAttempts: 8,
     },
-    client
+    client,
   );
 }
 
-async function enqueueResultResponseReminder(claim: { id: string; opponent_response_due_at?: string | null }, client: Queryable) {
+async function enqueueResultResponseReminder(
+  claim: { id: string; opponent_response_due_at?: string | null },
+  client: Queryable,
+) {
   if (!claim.opponent_response_due_at) return;
   const dueAt = new Date(claim.opponent_response_due_at).getTime();
   if (!Number.isFinite(dueAt)) return;
@@ -241,9 +270,9 @@ async function enqueueResultResponseReminder(claim: { id: string; opponent_respo
       priority: 55,
       idempotencyKey: `result-claim-response-reminder:${claim.id}`,
       runAfter: reminderAt,
-      maxAttempts: 6
+      maxAttempts: 6,
     },
-    client
+    client,
   );
 }
 
@@ -251,54 +280,54 @@ function reviewNotificationCopy(decision: ResultReviewDecision) {
   if (decision === "approve_claim") {
     return {
       title: "Result approved",
-      body: "The match result was approved after the opponent agreed. Payout handling is now in progress."
+      body: "The match result was approved after the opponent agreed. Payout handling is now in progress.",
     };
   }
   if (decision === "approve_disputed_claim") {
     return {
       title: "Result approved after dispute review",
-      body: "Skillsroom reviewed the dispute and proof, then confirmed the submitted winner. Payout handling is now in progress."
+      body: "Skillsroom reviewed the dispute and proof, then confirmed the submitted winner. Payout handling is now in progress.",
     };
   }
   if (decision === "award_opponent_after_dispute_review") {
     return {
       title: "Opponent awarded after dispute review",
-      body: "Skillsroom reviewed the dispute and proof, then confirmed the opponent as the winner. Payout handling is now in progress."
+      body: "Skillsroom reviewed the dispute and proof, then confirmed the opponent as the winner. Payout handling is now in progress.",
     };
   }
   if (decision === "approve_no_response") {
     return {
       title: "Result awarded after no response",
-      body: "The opponent response window expired, so Skillsroom awarded the result after checking the room proof."
+      body: "The opponent response window expired, so Skillsroom awarded the result after checking the room proof.",
     };
   }
   if (decision === "opponent_timeout_awarded") {
     return {
       title: "Result awarded after no response",
-      body: "The opponent response window expired, so Skillsroom awarded the submitted result from the saved room proof."
+      body: "The opponent response window expired, so Skillsroom awarded the submitted result from the saved room proof.",
     };
   }
   if (decision === "proof_request_timeout_awarded") {
     return {
       title: "Result awarded after missed proof deadline",
-      body: "A requested proof deadline passed, so Skillsroom awarded the result from the saved room proof."
+      body: "A requested proof deadline passed, so Skillsroom awarded the result from the saved room proof.",
     };
   }
   if (decision === "mark_disputed") {
     return {
       title: "Result moved to dispute review",
-      body: "The match result needs dispute review before payout can continue."
+      body: "The match result needs dispute review before payout can continue.",
     };
   }
   if (decision === "void_match") {
     return {
       title: "Match voided, refunds queued",
-      body: "No winner was confirmed, so entries are being returned after review."
+      body: "No winner was confirmed, so entries are being returned after review.",
     };
   }
   return {
     title: "Result claim rejected",
-    body: "The submitted result claim was rejected after review. Check the room for the latest status."
+    body: "The submitted result claim was rejected after review. Check the room for the latest status.",
   };
 }
 
@@ -311,7 +340,14 @@ function isTimeoutAwardDecision(decision: ResultReviewDecision) {
 }
 
 function isWinnerApprovalDecision(decision: ResultReviewDecision) {
-  return ["approve_claim", "approve_disputed_claim", "award_opponent_after_dispute_review", "approve_no_response", "opponent_timeout_awarded", "proof_request_timeout_awarded"].includes(decision);
+  return [
+    "approve_claim",
+    "approve_disputed_claim",
+    "award_opponent_after_dispute_review",
+    "approve_no_response",
+    "opponent_timeout_awarded",
+    "proof_request_timeout_awarded",
+  ].includes(decision);
 }
 
 function isOpponentAwardDecision(decision: ResultReviewDecision) {
@@ -369,8 +405,8 @@ function buildResultReviewMetadata(input: {
       type: item.evidence_type,
       title: item.title,
       has_file_or_link: Boolean(item.uri),
-      created_at: item.created_at
-    }))
+      created_at: item.created_at,
+    })),
   };
   const proofRequestSnapshot = {
     captured_at: new Date().toISOString(),
@@ -380,7 +416,7 @@ function buildResultReviewMetadata(input: {
       target: request.target,
       status: request.status,
       due_at: request.due_at,
-      created_at: request.created_at
+      created_at: request.created_at,
     })),
     response_count: input.proofRequestResponses?.length ?? 0,
     responses: (input.proofRequestResponses ?? []).map((response) => ({
@@ -388,8 +424,8 @@ function buildResultReviewMetadata(input: {
       proof_request_id: response.proof_request_id,
       responder_participant_id: response.responder_participant_id,
       responder_user_id: response.responder_user_id,
-      created_at: response.created_at
-    }))
+      created_at: response.created_at,
+    })),
   };
 
   if (input.decision === "void_match") {
@@ -405,11 +441,11 @@ function buildResultReviewMetadata(input: {
           responder_user_id: response.responder_user_id,
           response: response.response,
           note: response.note,
-          created_at: response.created_at
-        }))
+          created_at: response.created_at,
+        })),
       },
       evidence_snapshot: evidenceSnapshot,
-      proof_request_snapshot: proofRequestSnapshot
+      proof_request_snapshot: proofRequestSnapshot,
     };
   }
 
@@ -426,11 +462,11 @@ function buildResultReviewMetadata(input: {
           responder_user_id: response.responder_user_id,
           response: response.response,
           note: response.note,
-          created_at: response.created_at
-        }))
+          created_at: response.created_at,
+        })),
       },
       evidence_snapshot: evidenceSnapshot,
-      proof_request_snapshot: proofRequestSnapshot
+      proof_request_snapshot: proofRequestSnapshot,
     };
   }
 
@@ -449,11 +485,11 @@ function buildResultReviewMetadata(input: {
           responder_user_id: response.responder_user_id,
           response: response.response,
           note: response.note,
-          created_at: response.created_at
-        }))
+          created_at: response.created_at,
+        })),
       },
       evidence_snapshot: evidenceSnapshot,
-      proof_request_snapshot: proofRequestSnapshot
+      proof_request_snapshot: proofRequestSnapshot,
     };
   }
 
@@ -462,12 +498,17 @@ function buildResultReviewMetadata(input: {
       award_reason: "proof_request_timeout_awarded",
       awarded_winner_participant_id: input.awardedWinnerParticipantId,
       proof_request_snapshot: proofRequestSnapshot,
-      evidence_snapshot: evidenceSnapshot
+      evidence_snapshot: evidenceSnapshot,
     };
   }
 
   if (!isTimeoutAwardDecision(input.decision)) {
-    return input.proofRequests?.length ? { proof_request_snapshot: proofRequestSnapshot, evidence_snapshot: evidenceSnapshot } : {};
+    return input.proofRequests?.length
+      ? {
+          proof_request_snapshot: proofRequestSnapshot,
+          evidence_snapshot: evidenceSnapshot,
+        }
+      : {};
   }
 
   return {
@@ -478,7 +519,7 @@ function buildResultReviewMetadata(input: {
     opponent_response_overdue_at: input.claim.opponent_response_overdue_at,
     result_submitted_at: input.claim.submitted_at,
     evidence_snapshot: evidenceSnapshot,
-    proof_request_snapshot: proofRequestSnapshot
+    proof_request_snapshot: proofRequestSnapshot,
   };
 }
 
@@ -488,7 +529,7 @@ async function transitionRoomIfNeeded(
   actorUserId: string,
   reason: string,
   metadata: Record<string, unknown>,
-  client: Queryable
+  client: Queryable,
 ) {
   if (room.status === nextStatus) return room;
   assertMatchTransition(room.status, nextStatus);
@@ -500,9 +541,9 @@ async function transitionRoomIfNeeded(
       toStatus: nextStatus,
       actorUserId,
       reason,
-      metadata
+      metadata,
     },
-    client
+    client,
   );
   return updated;
 }
@@ -525,21 +566,24 @@ function findActorParticipantOrThrow(participants: MatchParticipant[], actor: Au
 
 function resolveReviewWinnerParticipant(
   participants: MatchParticipant[],
-  claim: { claimant_participant_id: string; claimed_winner_participant_id: string },
-  decision: ResultReviewDecision
+  claim: {
+    claimant_participant_id: string;
+    claimed_winner_participant_id: string;
+  },
+  decision: ResultReviewDecision,
 ) {
   if (!isOpponentAwardDecision(decision)) {
     return findParticipantOrThrow(participants, claim.claimed_winner_participant_id);
   }
 
   const opponents = participants.filter(
-    (participant) => participant.participant_status === "joined" && participant.id !== claim.claimant_participant_id
+    (participant) => participant.participant_status === "joined" && participant.id !== claim.claimant_participant_id,
   );
   if (opponents.length !== 1) {
     throw new AppError(
       "Opponent award needs exactly one joined opponent in this room.",
       409,
-      "RESULT_CLAIM_OPPONENT_AWARD_NOT_AVAILABLE"
+      "RESULT_CLAIM_OPPONENT_AWARD_NOT_AVAILABLE",
     );
   }
   return opponents[0];
@@ -548,7 +592,7 @@ function resolveReviewWinnerParticipant(
 async function ensureParticipantUsersExist(
   participants: MatchParticipant[],
   actor: AuthenticatedUser,
-  client: Queryable
+  client: Queryable,
 ) {
   const knownUserIds = new Set<string>();
 
@@ -557,9 +601,9 @@ async function ensureParticipantUsersExist(
       id: actor.id,
       email: actor.email,
       role: actor.role,
-      status: actor.status
+      status: actor.status,
     },
-    client
+    client,
   );
   knownUserIds.add(actor.id);
 
@@ -568,10 +612,8 @@ async function ensureParticipantUsersExist(
     await appUserQueries.upsert(
       {
         id: participant.user_id,
-        role: "player",
-        status: "active"
       },
-      client
+      client,
     );
     knownUserIds.add(participant.user_id);
   }
@@ -591,22 +633,28 @@ function normalizeEvidenceItems(evidence: EvidenceInput[], options?: { allowEmpt
 
     if (!["screenshot", "video", "link", "note"].includes(evidenceType)) {
       throw new AppError("Choose a valid evidence type before submitting this result.", 400, "EVIDENCE_TYPE_INVALID", {
-        evidence_index: index
+        evidence_index: index,
       });
     }
 
     if (evidenceType !== "note" && !uri) {
-      throw new AppError("Evidence file or link is required for screenshots, videos, and links.", 400, "EVIDENCE_URI_REQUIRED", {
-        evidence_index: index,
-        evidence_type: evidenceType
-      });
+      throw new AppError(
+        "Evidence file or link is required for screenshots, videos, and links.",
+        400,
+        "EVIDENCE_URI_REQUIRED",
+        {
+          evidence_index: index,
+          evidence_type: evidenceType,
+        },
+      );
     }
 
     return {
       evidenceType,
       uri: uri || undefined,
-      title: title || `${evidenceType === "video" ? "Video" : evidenceType === "link" ? "Link" : "Screenshot"} evidence`,
-      notes: notes || undefined
+      title:
+        title || `${evidenceType === "video" ? "Video" : evidenceType === "link" ? "Link" : "Screenshot"} evidence`,
+      notes: notes || undefined,
     };
   });
 }
@@ -630,24 +678,33 @@ export const resultReviewService = {
         throw new AppError(
           "Submit your own result claim. The opponent can agree or dispute from their side.",
           403,
-          "RESULT_CLAIM_WINNER_MUST_BE_SELF"
+          "RESULT_CLAIM_WINNER_MUST_BE_SELF",
         );
       }
       const evidence = normalizeEvidenceItems(input.evidence);
+      if (!evidence.some((item) => item.evidenceType === "screenshot" && item.uri))
+        throw new AppError("Upload at least one image as result proof.", 400, "RESULT_IMAGE_EVIDENCE_REQUIRED");
       const existingOpenClaim = (await resultQueries.listClaimsForRoom(room.id, client)).find((claim) =>
-        ["submitted", "opponent_agreed", "opponent_disputed"].includes(claim.status)
+        ["submitted", "opponent_agreed", "opponent_disputed"].includes(claim.status),
       );
       if (existingOpenClaim) {
         throw new AppError(
           "This room already has a result claim in progress. Review or resolve the current claim before submitting another one.",
           409,
           "RESULT_CLAIM_ALREADY_OPEN",
-          { result_claim_id: existingOpenClaim.id }
+          { result_claim_id: existingOpenClaim.id },
         );
       }
 
       if (room.status === "active") {
-        room = await transitionRoomIfNeeded(room, "awaiting_results", input.actor.id, "result_claim_started", {}, client);
+        room = await transitionRoomIfNeeded(
+          room,
+          "awaiting_results",
+          input.actor.id,
+          "result_claim_started",
+          {},
+          client,
+        );
       }
 
       const claim = await resultQueries.createClaim(
@@ -658,13 +715,15 @@ export const resultReviewService = {
           claimedWinnerParticipantId: winner.id,
           claimedWinnerUserId: winner.user_id,
           scoreSummary: input.scoreSummary,
-          note: input.note
+          note: input.note,
         },
-        client
+        client,
       );
       await enqueueResultResponseDeadlineCheck(claim, client);
       await enqueueResultResponseReminder(claim, client);
-      emailNotifications.push(...await notifyOpponentsOfResultClaim(room, participants, claim, input.actor.id, client));
+      emailNotifications.push(
+        ...(await notifyOpponentsOfResultClaim(room, participants, claim, input.actor.id, client)),
+      );
 
       for (const item of evidence) {
         await resultQueries.createEvidenceItem(
@@ -676,22 +735,33 @@ export const resultReviewService = {
             evidenceType: item.evidenceType,
             uri: item.uri,
             title: item.title,
-            notes: item.notes
+            notes: item.notes,
           },
-          client
+          client,
         );
       }
 
       // SURGE_E2_PENDING: an accepted Surge offer becomes pending only after result evidence exists.
       await surgeQualificationService.ensurePendingForClaim(
-        { matchRoomId: room.id, resultClaimId: claim.id, actorUserId: input.actor.id },
-        client
+        {
+          matchRoomId: room.id,
+          resultClaimId: claim.id,
+          actorUserId: input.actor.id,
+        },
+        client,
       );
 
-      await transitionRoomIfNeeded(room, "under_review", input.actor.id, "result_claim_submitted", {
-        result_claim_id: claim.id,
-        claimed_winner_participant_id: winner.id
-      }, client);
+      await transitionRoomIfNeeded(
+        room,
+        "under_review",
+        input.actor.id,
+        "result_claim_submitted",
+        {
+          result_claim_id: claim.id,
+          claimed_winner_participant_id: winner.id,
+        },
+        client,
+      );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
         {
@@ -701,10 +771,10 @@ export const resultReviewService = {
           actorUserId: input.actor.id,
           payload: {
             status: claim.status,
-            claimed_winner_participant_id: winner.id
-          }
+            claimed_winner_participant_id: winner.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -714,10 +784,10 @@ export const resultReviewService = {
           matchRoomId: room.id,
           actorUserId: input.actor.id,
           payload: {
-            status: claim.status
-          }
+            status: claim.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -726,7 +796,7 @@ export const resultReviewService = {
         event: "result_claim.submitted",
         actor: input.actor,
         message: "Result claim submitted.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id }
+        metadata: { match_room_id: room.id, result_claim_id: claim.id },
       });
 
       return claim;
@@ -742,17 +812,30 @@ export const resultReviewService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
+      await lockQualificationForDecision(input.claimId, client);
       const claim = await resultQueries.findClaimForUpdate(input.claimId, client);
       if (!claim) throw new AppError("Result claim was not found.", 404, "RESULT_CLAIM_NOT_FOUND");
       if (claim.status !== "submitted") {
+        const existing = (
+          await client.query("SELECT * FROM match_result_responses WHERE result_claim_id=$1 AND responder_user_id=$2", [
+            claim.id,
+            input.actor.id,
+          ])
+        ).rows[0];
+        if (existing?.response === input.response) {
+          await client.query("COMMIT");
+          return existing;
+        }
         throw new AppError("This result claim is no longer accepting responses.", 409, "RESULT_CLAIM_NOT_RESPONDABLE");
       }
-      const responseDueAt = claim.opponent_response_due_at ? new Date(claim.opponent_response_due_at).getTime() : Number.NaN;
+      const responseDueAt = claim.opponent_response_due_at
+        ? new Date(claim.opponent_response_due_at).getTime()
+        : Number.NaN;
       if (claim.opponent_response_overdue_at || (Number.isFinite(responseDueAt) && responseDueAt <= Date.now())) {
         throw new AppError(
           "The response window has passed. This result is now handled by the no-response rule.",
           409,
-          "RESULT_CLAIM_RESPONSE_WINDOW_EXPIRED"
+          "RESULT_CLAIM_RESPONSE_WINDOW_EXPIRED",
         );
       }
 
@@ -764,7 +847,7 @@ export const resultReviewService = {
         throw new AppError(
           "Only the opponent can respond to this result claim.",
           409,
-          "RESULT_CLAIM_OPPONENT_RESPONSE_REQUIRED"
+          "RESULT_CLAIM_OPPONENT_RESPONSE_REQUIRED",
         );
       }
       const existingResponse = await resultQueries.findResponseForParticipant(claim.id, responder.id, client);
@@ -778,12 +861,14 @@ export const resultReviewService = {
           responderParticipantId: responder.id,
           responderUserId: input.actor.id,
           response: input.response,
-          note: input.note
+          note: input.note,
         },
-        client
+        client,
       );
 
-      const responseEvidence = normalizeEvidenceItems(input.evidence ?? [], { allowEmpty: true });
+      const responseEvidence = normalizeEvidenceItems(input.evidence ?? [], {
+        allowEmpty: true,
+      });
       for (const item of responseEvidence) {
         await resultQueries.createEvidenceItem(
           {
@@ -794,24 +879,34 @@ export const resultReviewService = {
             evidenceType: item.evidenceType,
             uri: item.uri,
             title: item.title,
-            notes: item.notes
+            notes: item.notes,
           },
-          client
+          client,
         );
       }
 
-      const nextClaimStatus: ResultClaimStatus =
-        input.response === "agree" ? "opponent_agreed" : "opponent_disputed";
+      const nextClaimStatus: ResultClaimStatus = input.response === "agree" ? "opponent_agreed" : "opponent_disputed";
       const nextRoomStatus: MatchRoomStatus = input.response === "agree" ? "under_review" : "disputed";
       await resultQueries.updateClaimStatus(claim.id, nextClaimStatus, client);
-      await transitionRoomIfNeeded(room, nextRoomStatus, input.actor.id, `result_${input.response}`, {
-        result_claim_id: claim.id,
-        response_id: response.id
-      }, client);
+      await transitionRoomIfNeeded(
+        room,
+        nextRoomStatus,
+        input.actor.id,
+        `result_${input.response}`,
+        {
+          result_claim_id: claim.id,
+          response_id: response.id,
+        },
+        client,
+      );
       // SURGE_E2_OPPONENT_RESPONSE: agreement qualifies; dispute blocks.
       await surgeQualificationService.applyOpponentResponse(
-        { resultClaimId: claim.id, response: input.response, actorUserId: input.actor.id },
-        client
+        {
+          resultClaimId: claim.id,
+          response: input.response,
+          actorUserId: input.actor.id,
+        },
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -823,10 +918,10 @@ export const resultReviewService = {
           payload: {
             response_id: response.id,
             response: input.response,
-            status: nextClaimStatus
-          }
+            status: nextClaimStatus,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -837,29 +932,30 @@ export const resultReviewService = {
           actorUserId: input.actor.id,
           payload: {
             status: nextClaimStatus,
-            response: input.response
-          }
+            response: input.response,
+          },
         },
-        client
+        client,
       );
       await createNotificationAndRealtime(
         {
           userId: claim.claimant_user_id,
           actorUserId: input.actor.id,
           title: input.response === "agree" ? "Result accepted" : "Result disputed",
-          body: input.response === "agree"
-            ? "Your opponent accepted the result claim. It can now move to final review."
-            : "Your opponent disputed the result claim. The room is now waiting for team review.",
+          body:
+            input.response === "agree"
+              ? "Your opponent accepted the result claim. It can now move to final review."
+              : "Your opponent disputed the result claim. The room is now waiting for team review.",
           actionUrl: resultActionUrl(room.id),
           notificationType: input.response === "agree" ? "match_result_accepted" : "match_result_disputed",
           matchRoomId: room.id,
           metadata: {
             result_claim_id: claim.id,
             response_id: response.id,
-            response: input.response
-          }
+            response: input.response,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -867,7 +963,7 @@ export const resultReviewService = {
         event: `result_claim.${input.response}`,
         actor: input.actor,
         message: "Result claim response submitted.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id }
+        metadata: { match_room_id: room.id, result_claim_id: claim.id },
       });
 
       return response;
@@ -888,17 +984,27 @@ export const resultReviewService = {
       throw new AppError("Only room participants or operators can view result evidence.", 403, "RESULT_VIEW_FORBIDDEN");
     }
 
-    const [participants, claims, evidence_items, responses, reviews, proof_requests, proof_request_responses] = await Promise.all([
-      matchRoomQueries.listParticipants(matchRoomId),
-      resultQueries.listClaimsForRoom(matchRoomId),
-      resultQueries.listEvidenceForRoom(matchRoomId),
-      resultQueries.listResponsesForRoom(matchRoomId),
-      resultQueries.listReviewsForRoom(matchRoomId),
-      resultQueries.listProofRequestsForRoom(matchRoomId),
-      resultQueries.listProofRequestResponsesForRoom(matchRoomId)
-    ]);
+    const [participants, claims, evidence_items, responses, reviews, proof_requests, proof_request_responses] =
+      await Promise.all([
+        matchRoomQueries.listParticipants(matchRoomId),
+        resultQueries.listClaimsForRoom(matchRoomId),
+        resultQueries.listEvidenceForRoom(matchRoomId),
+        resultQueries.listResponsesForRoom(matchRoomId),
+        resultQueries.listReviewsForRoom(matchRoomId),
+        resultQueries.listProofRequestsForRoom(matchRoomId),
+        resultQueries.listProofRequestResponsesForRoom(matchRoomId),
+      ]);
 
-    return { room, participants, claims, evidence_items, responses, reviews, proof_requests, proof_request_responses };
+    return {
+      room,
+      participants,
+      claims,
+      evidence_items,
+      responses,
+      reviews,
+      proof_requests,
+      proof_request_responses,
+    };
   },
 
   requestMoreProof: async (input: RequestMoreProofInput) => {
@@ -908,7 +1014,11 @@ export const resultReviewService = {
       const claim = await resultQueries.findClaimForUpdate(input.claimId, client);
       if (!claim) throw new AppError("Result claim was not found.", 404, "RESULT_CLAIM_NOT_FOUND");
       if (!["submitted", "opponent_disputed"].includes(claim.status)) {
-        throw new AppError("More proof can be requested only while a result is waiting for review.", 409, "RESULT_PROOF_REQUEST_NOT_AVAILABLE");
+        throw new AppError(
+          "More proof can be requested only while a result is waiting for review.",
+          409,
+          "RESULT_PROOF_REQUEST_NOT_AVAILABLE",
+        );
       }
 
       const room = await matchRoomQueries.findByIdForUpdate(claim.match_room_id, client);
@@ -916,17 +1026,26 @@ export const resultReviewService = {
       const participants = await matchRoomQueries.listParticipants(room.id, client);
       const requestedParticipants = proofRequestTargetParticipants(participants, claim, input.target);
       if (!requestedParticipants.length) {
-        throw new AppError("No matching player is available for this proof request.", 409, "RESULT_PROOF_REQUEST_TARGET_EMPTY");
+        throw new AppError(
+          "No matching player is available for this proof request.",
+          409,
+          "RESULT_PROOF_REQUEST_TARGET_EMPTY",
+        );
       }
 
       const existingRequests = await resultQueries.listProofRequestsForRoom(room.id, client);
-      const activeRequest = existingRequests.find((request) =>
-        request.result_claim_id === claim.id &&
-        request.status === "pending" &&
-        new Date(request.due_at).getTime() > Date.now()
+      const activeRequest = existingRequests.find(
+        (request) =>
+          request.result_claim_id === claim.id &&
+          request.status === "pending" &&
+          new Date(request.due_at).getTime() > Date.now(),
       );
       if (activeRequest) {
-        throw new AppError("This result already has a proof request waiting for a player response.", 409, "RESULT_PROOF_REQUEST_ALREADY_PENDING");
+        throw new AppError(
+          "This result already has a proof request waiting for a player response.",
+          409,
+          "RESULT_PROOF_REQUEST_ALREADY_PENDING",
+        );
       }
 
       const dueAt = new Date(Date.now() + RESULT_PROOF_REQUEST_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
@@ -937,19 +1056,26 @@ export const resultReviewService = {
           requestedByUserId: input.actor.id,
           target: input.target,
           message: input.message.trim(),
-          dueAt
+          dueAt,
         },
-        client
+        client,
       );
       await enqueueResultProofRequestDeadlineCheck(proofRequest, client);
 
       const nextRoomStatus: MatchRoomStatus = claim.status === "opponent_disputed" ? "disputed" : "under_review";
-      await transitionRoomIfNeeded(room, nextRoomStatus, input.actor.id, "result_more_proof_requested", {
-        result_claim_id: claim.id,
-        proof_request_id: proofRequest.id,
-        target: proofRequest.target,
-        due_at: proofRequest.due_at
-      }, client);
+      await transitionRoomIfNeeded(
+        room,
+        nextRoomStatus,
+        input.actor.id,
+        "result_more_proof_requested",
+        {
+          result_claim_id: claim.id,
+          proof_request_id: proofRequest.id,
+          target: proofRequest.target,
+          due_at: proofRequest.due_at,
+        },
+        client,
+      );
 
       for (const participant of requestedParticipants) {
         await createNotificationAndRealtime(
@@ -964,10 +1090,10 @@ export const resultReviewService = {
             metadata: {
               result_claim_id: claim.id,
               proof_request_id: proofRequest.id,
-              due_at: proofRequest.due_at
-            }
+              due_at: proofRequest.due_at,
+            },
           },
-          client
+          client,
         );
       }
       await realtimeEventService.emitMatchRoomEvent(
@@ -977,9 +1103,14 @@ export const resultReviewService = {
           entityType: "result_proof_request",
           entityId: proofRequest.id,
           actorUserId: input.actor.id,
-          payload: { result_claim_id: claim.id, target: proofRequest.target, due_at: proofRequest.due_at, status: proofRequest.status }
+          payload: {
+            result_claim_id: claim.id,
+            target: proofRequest.target,
+            due_at: proofRequest.due_at,
+            status: proofRequest.status,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -988,9 +1119,14 @@ export const resultReviewService = {
           entityId: proofRequest.id,
           matchRoomId: room.id,
           actorUserId: input.actor.id,
-          payload: { result_claim_id: claim.id, target: proofRequest.target, due_at: proofRequest.due_at, status: proofRequest.status }
+          payload: {
+            result_claim_id: claim.id,
+            target: proofRequest.target,
+            due_at: proofRequest.due_at,
+            status: proofRequest.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -998,7 +1134,13 @@ export const resultReviewService = {
         event: "result_claim.more_proof_requested",
         actor: input.actor,
         message: "More result proof requested.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id, proof_request_id: proofRequest.id, target: proofRequest.target, due_at: proofRequest.due_at }
+        metadata: {
+          match_room_id: room.id,
+          result_claim_id: claim.id,
+          proof_request_id: proofRequest.id,
+          target: proofRequest.target,
+          due_at: proofRequest.due_at,
+        },
       });
       return proofRequest;
     } catch (error) {
@@ -1020,7 +1162,11 @@ export const resultReviewService = {
       }
       if (new Date(proofRequest.due_at).getTime() <= Date.now()) {
         await resultQueries.updateProofRequestStatus(proofRequest.id, "overdue", client);
-        throw new AppError("This proof request deadline has passed. Skillsroom can now decide from the saved room proof.", 409, "RESULT_PROOF_REQUEST_OVERDUE");
+        throw new AppError(
+          "This proof request deadline has passed. Skillsroom can now decide from the saved room proof.",
+          409,
+          "RESULT_PROOF_REQUEST_OVERDUE",
+        );
       }
 
       const claim = await resultQueries.findClaimForUpdate(proofRequest.result_claim_id, client);
@@ -1034,12 +1180,25 @@ export const resultReviewService = {
       const responder = findActorParticipantOrThrow(participants, input.actor);
       const requestedParticipants = proofRequestTargetParticipants(participants, claim, proofRequest.target);
       if (!requestedParticipants.some((participant) => participant.id === responder.id)) {
-        throw new AppError("This proof request is waiting on another player.", 403, "RESULT_PROOF_REQUEST_NOT_FOR_PLAYER");
+        throw new AppError(
+          "This proof request is waiting on another player.",
+          403,
+          "RESULT_PROOF_REQUEST_NOT_FOR_PLAYER",
+        );
       }
 
       const existingResponses = await resultQueries.listProofRequestResponsesForRoom(room.id, client);
-      if (existingResponses.some((response) => response.proof_request_id === proofRequest.id && response.responder_participant_id === responder.id)) {
-        throw new AppError("You have already sent proof for this request.", 409, "RESULT_PROOF_REQUEST_ALREADY_RESPONDED");
+      if (
+        existingResponses.some(
+          (response) =>
+            response.proof_request_id === proofRequest.id && response.responder_participant_id === responder.id,
+        )
+      ) {
+        throw new AppError(
+          "You have already sent proof for this request.",
+          409,
+          "RESULT_PROOF_REQUEST_ALREADY_RESPONDED",
+        );
       }
 
       const evidence = normalizeEvidenceItems(input.evidence);
@@ -1049,9 +1208,9 @@ export const resultReviewService = {
           resultClaimId: claim.id,
           responderParticipantId: responder.id,
           responderUserId: input.actor.id,
-          note: input.note
+          note: input.note,
         },
-        client
+        client,
       );
       for (const item of evidence) {
         await resultQueries.createEvidenceItem(
@@ -1065,14 +1224,21 @@ export const resultReviewService = {
             uri: item.uri,
             title: item.title,
             notes: item.notes,
-            metadata: { proof_request_response_id: response.id }
+            metadata: { proof_request_response_id: response.id },
           },
-          client
+          client,
         );
       }
 
-      const nextRespondedIds = new Set([...existingResponses.filter((item) => item.proof_request_id === proofRequest.id).map((item) => item.responder_participant_id), responder.id]);
-      const allRequestedPlayersResponded = requestedParticipants.every((participant) => nextRespondedIds.has(participant.id));
+      const nextRespondedIds = new Set([
+        ...existingResponses
+          .filter((item) => item.proof_request_id === proofRequest.id)
+          .map((item) => item.responder_participant_id),
+        responder.id,
+      ]);
+      const allRequestedPlayersResponded = requestedParticipants.every((participant) =>
+        nextRespondedIds.has(participant.id),
+      );
       const updatedProofRequest = allRequestedPlayersResponded
         ? await resultQueries.updateProofRequestStatus(proofRequest.id, "responded", client)
         : proofRequest;
@@ -1084,9 +1250,13 @@ export const resultReviewService = {
           entityType: "result_proof_request",
           entityId: proofRequest.id,
           actorUserId: input.actor.id,
-          payload: { result_claim_id: claim.id, proof_request_id: proofRequest.id, status: updatedProofRequest.status }
+          payload: {
+            result_claim_id: claim.id,
+            proof_request_id: proofRequest.id,
+            status: updatedProofRequest.status,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -1095,9 +1265,13 @@ export const resultReviewService = {
           entityId: proofRequest.id,
           matchRoomId: room.id,
           actorUserId: input.actor.id,
-          payload: { result_claim_id: claim.id, proof_request_id: proofRequest.id, status: updatedProofRequest.status }
+          payload: {
+            result_claim_id: claim.id,
+            proof_request_id: proofRequest.id,
+            status: updatedProofRequest.status,
+          },
         },
-        client
+        client,
       );
 
       await client.query("COMMIT");
@@ -1105,7 +1279,13 @@ export const resultReviewService = {
         event: "result_claim.more_proof_submitted",
         actor: input.actor,
         message: "More result proof submitted.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id, proof_request_id: proofRequest.id, response_id: response.id, evidence_count: evidence.length }
+        metadata: {
+          match_room_id: room.id,
+          result_claim_id: claim.id,
+          proof_request_id: proofRequest.id,
+          response_id: response.id,
+          evidence_count: evidence.length,
+        },
       });
       return response;
     } catch (error) {
@@ -1120,6 +1300,10 @@ export const resultReviewService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
+      const reference = (
+        await client.query("SELECT result_claim_id FROM match_result_proof_requests WHERE id=$1", [proofRequestId])
+      ).rows[0];
+      if (reference) await lockQualificationForDecision(reference.result_claim_id, client);
       const proofRequest = await resultQueries.findProofRequestForUpdate(proofRequestId, client);
       if (!proofRequest || proofRequest.status !== "pending") {
         await client.query("COMMIT");
@@ -1146,7 +1330,7 @@ export const resultReviewService = {
       const respondedIds = new Set(
         proofRequestResponses
           .filter((response) => response.proof_request_id === proofRequest.id)
-          .map((response) => response.responder_participant_id)
+          .map((response) => response.responder_participant_id),
       );
       const missedParticipants = requestedParticipants.filter((participant) => !respondedIds.has(participant.id));
       if (!missedParticipants.length) {
@@ -1155,17 +1339,28 @@ export const resultReviewService = {
         return updated;
       }
 
-      const claimant = participants.find((participant) => participant.id === claim.claimant_participant_id && participant.participant_status === "joined") ?? null;
-      const opponents = participants.filter((participant) => participant.participant_status === "joined" && participant.id !== claim.claimant_participant_id);
+      const claimant =
+        participants.find(
+          (participant) =>
+            participant.id === claim.claimant_participant_id && participant.participant_status === "joined",
+        ) ?? null;
+      const opponents = participants.filter(
+        (participant) =>
+          participant.participant_status === "joined" && participant.id !== claim.claimant_participant_id,
+      );
       let winnerParticipant: MatchParticipant | null = null;
       if (proofRequest.target === "claimant") {
         winnerParticipant = opponents[0] ?? null;
       } else if (proofRequest.target === "opponent") {
         winnerParticipant = claimant;
       } else {
-        const claimantMissed = claimant ? missedParticipants.some((participant) => participant.id === claimant.id) : false;
+        const claimantMissed = claimant
+          ? missedParticipants.some((participant) => participant.id === claimant.id)
+          : false;
         const respondingOpponent = opponents.find((participant) => respondedIds.has(participant.id)) ?? null;
-        const opponentMissed = opponents.some((participant) => missedParticipants.some((missed) => missed.id === participant.id));
+        const opponentMissed = opponents.some((participant) =>
+          missedParticipants.some((missed) => missed.id === participant.id),
+        );
         winnerParticipant = claimantMissed ? respondingOpponent : opponentMissed ? claimant : null;
       }
 
@@ -1178,17 +1373,28 @@ export const resultReviewService = {
             entityId: proofRequest.id,
             matchRoomId: room.id,
             actorUserId: proofRequest.requested_by_user_id,
-            payload: { result_claim_id: claim.id, proof_request_id: proofRequest.id, status: updatedProofRequest.status, needs_admin_decision: true }
+            payload: {
+              result_claim_id: claim.id,
+              proof_request_id: proofRequest.id,
+              status: updatedProofRequest.status,
+              needs_admin_decision: true,
+            },
           },
-          client
+          client,
         );
         await client.query("COMMIT");
         return updatedProofRequest;
       }
 
-      const evidenceItems = (await resultQueries.listEvidenceForRoom(room.id, client)).filter((item) => item.result_claim_id === claim.id);
-      const resultResponses = (await resultQueries.listResponsesForRoom(room.id, client)).filter((response) => response.result_claim_id === claim.id);
-      const proofRequests = (await resultQueries.listProofRequestsForRoom(room.id, client)).filter((request) => request.result_claim_id === claim.id);
+      const evidenceItems = (await resultQueries.listEvidenceForRoom(room.id, client)).filter(
+        (item) => item.result_claim_id === claim.id,
+      );
+      const resultResponses = (await resultQueries.listResponsesForRoom(room.id, client)).filter(
+        (response) => response.result_claim_id === claim.id,
+      );
+      const proofRequests = (await resultQueries.listProofRequestsForRoom(room.id, client)).filter(
+        (request) => request.result_claim_id === claim.id,
+      );
       const decision: ResultReviewDecision = "proof_request_timeout_awarded";
       const review = await resultQueries.createReview(
         {
@@ -1205,14 +1411,14 @@ export const resultReviewService = {
               responses: resultResponses,
               proofRequests,
               proofRequestResponses,
-              awardedWinnerParticipantId: winnerParticipant.id
+              awardedWinnerParticipantId: winnerParticipant.id,
             }),
             proof_request_id: proofRequest.id,
             missed_participant_ids: missedParticipants.map((participant) => participant.id),
-            awarded_winner_participant_id: winnerParticipant.id
-          }
+            awarded_winner_participant_id: winnerParticipant.id,
+          },
         },
-        client
+        client,
       );
       const updatedClaim = await resultQueries.approveClaimWithWinner(
         {
@@ -1224,21 +1430,32 @@ export const resultReviewService = {
           metadata: {
             award_reason: "proof_request_timeout_awarded",
             proof_request_id: proofRequest.id,
-            original_claimed_winner_participant_id: claim.claimed_winner_participant_id
-          }
+            original_claimed_winner_participant_id: claim.claimed_winner_participant_id,
+          },
         },
-        client
+        client,
       );
-      await transitionRoomIfNeeded(room, "settlement_pending", proofRequest.requested_by_user_id, "result_review_proof_request_timeout_awarded", {
-        result_claim_id: claim.id,
-        review_id: review.id,
-        proof_request_id: proofRequest.id,
-        winner_participant_id: winnerParticipant.id
-      }, client);
+      await transitionRoomIfNeeded(
+        room,
+        "settlement_pending",
+        proofRequest.requested_by_user_id,
+        "result_review_proof_request_timeout_awarded",
+        {
+          result_claim_id: claim.id,
+          review_id: review.id,
+          proof_request_id: proofRequest.id,
+          winner_participant_id: winnerParticipant.id,
+        },
+        client,
+      );
       // SURGE_E2_PROOF_TIMEOUT: a saved-proof adjudication is also a valid resolution path.
       await surgeQualificationService.applyReviewDecision(
-        { resultClaimId: claim.id, decision, actorUserId: proofRequest.requested_by_user_id },
-        client
+        {
+          resultClaimId: claim.id,
+          decision,
+          actorUserId: proofRequest.requested_by_user_id,
+        },
+        client,
       );
       await tournamentService.applyApprovedMatchResult(
         {
@@ -1247,9 +1464,9 @@ export const resultReviewService = {
           participants,
           actorUserId: proofRequest.requested_by_user_id,
           resultClaimId: claim.id,
-          scoreSummary: claim.score_summary ?? undefined
+          scoreSummary: claim.score_summary ?? undefined,
         },
-        client
+        client,
       );
       await settlementService.autoReserveApprovedSettlement(
         {
@@ -1260,10 +1477,10 @@ export const resultReviewService = {
             settlement_basis: decision,
             result_review_id: review.id,
             award_reason: "proof_request_timeout_awarded",
-            proof_request_id: proofRequest.id
-          }
+            proof_request_id: proofRequest.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitMatchRoomEvent(
         room.id,
@@ -1272,9 +1489,14 @@ export const resultReviewService = {
           entityType: "result_claim",
           entityId: updatedClaim.id,
           actorUserId: proofRequest.requested_by_user_id,
-          payload: { decision, status: updatedClaim.status, proof_request_id: proofRequest.id, winner_participant_id: winnerParticipant.id }
+          payload: {
+            decision,
+            status: updatedClaim.status,
+            proof_request_id: proofRequest.id,
+            winner_participant_id: winnerParticipant.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -1283,12 +1505,22 @@ export const resultReviewService = {
           entityId: updatedClaim.id,
           matchRoomId: room.id,
           actorUserId: proofRequest.requested_by_user_id,
-          payload: { status: updatedClaim.status, decision, proof_request_id: proofRequest.id }
+          payload: {
+            status: updatedClaim.status,
+            decision,
+            proof_request_id: proofRequest.id,
+          },
         },
-        client
+        client,
       );
       const notice = reviewNotificationCopy(decision);
-      for (const userId of [...new Set(participants.filter((participant) => participant.participant_status === "joined").map((participant) => participant.user_id))]) {
+      for (const userId of [
+        ...new Set(
+          participants
+            .filter((participant) => participant.participant_status === "joined")
+            .map((participant) => participant.user_id),
+        ),
+      ]) {
         await createNotificationAndRealtime(
           {
             userId,
@@ -1298,18 +1530,33 @@ export const resultReviewService = {
             actionUrl: resultActionUrl(room.id),
             notificationType: `match_result_review_${decision}`,
             matchRoomId: room.id,
-            metadata: { result_claim_id: claim.id, review_id: review.id, decision, proof_request_id: proofRequest.id, award_reason: "proof_request_timeout_awarded" }
+            metadata: {
+              result_claim_id: claim.id,
+              review_id: review.id,
+              decision,
+              proof_request_id: proofRequest.id,
+              award_reason: "proof_request_timeout_awarded",
+            },
           },
-          client
+          client,
         );
       }
 
       await client.query("COMMIT");
       await securityEventService.record({
         event: "result_claim.reviewed.proof_request_timeout_awarded",
-        actor: { id: proofRequest.requested_by_user_id, role: "moderator", status: "active" },
+        actor: {
+          id: proofRequest.requested_by_user_id,
+          role: "moderator",
+          status: "active",
+        },
         message: "Result awarded after requested proof deadline was missed.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id, proof_request_id: proofRequest.id, winner_participant_id: winnerParticipant.id }
+        metadata: {
+          match_room_id: room.id,
+          result_claim_id: claim.id,
+          proof_request_id: proofRequest.id,
+          winner_participant_id: winnerParticipant.id,
+        },
       });
       return updatedProofRequest;
     } catch (error) {
@@ -1354,10 +1601,10 @@ export const resultReviewService = {
             matchRoomId: room.id,
             metadata: {
               result_claim_id: claim.id,
-              opponent_response_due_at: claim.opponent_response_due_at
-            }
+              opponent_response_due_at: claim.opponent_response_due_at,
+            },
           },
-          client
+          client,
         );
         emailNotifications.push(notification);
       }
@@ -1387,10 +1634,13 @@ export const resultReviewService = {
         claimId,
         actor: AUTOMATED_RESULT_ACTOR,
         decision: "opponent_timeout_awarded",
-        note: AUTOMATED_NO_RESPONSE_NOTE
+        note: AUTOMATED_NO_RESPONSE_NOTE,
       });
     } catch (error) {
-      if (error instanceof AppError && ["RESULT_CLAIM_RESOLVED", "RESULT_CLAIM_RESPONSE_WINDOW_ACTIVE"].includes(error.code)) {
+      if (
+        error instanceof AppError &&
+        ["RESULT_CLAIM_RESOLVED", "RESULT_CLAIM_RESPONSE_WINDOW_ACTIVE"].includes(error.code)
+      ) {
         return resultQueries.findClaimById(claimId);
       }
       throw error;
@@ -1408,11 +1658,27 @@ export const resultReviewService = {
   },
 
   reviewClaim: async (input: ReviewClaimInput) => {
+    if (!isOperator(input.actor))
+      throw new AppError("Only a result reviewer can adjudicate a claim.", 403, "RESULT_REVIEW_FORBIDDEN");
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
+      await lockQualificationForDecision(input.claimId, client);
       const claim = await resultQueries.findClaimForUpdate(input.claimId, client);
       if (!claim) throw new AppError("Result claim was not found.", 404, "RESULT_CLAIM_NOT_FOUND");
+      const previous = (
+        await client.query(
+          "SELECT decision FROM match_result_reviews WHERE result_claim_id=$1 ORDER BY created_at DESC LIMIT 1",
+          [claim.id],
+        )
+      ).rows[0];
+      if (
+        previous?.decision === savedReviewDecision(input.decision) &&
+        (["admin_approved", "admin_rejected"].includes(claim.status) || input.decision === "mark_disputed")
+      ) {
+        await client.query("COMMIT");
+        return claim;
+      }
       if (!["submitted", "opponent_agreed", "opponent_disputed"].includes(claim.status)) {
         throw new AppError("This result claim has already been resolved.", 409, "RESULT_CLAIM_RESOLVED");
       }
@@ -1430,10 +1696,18 @@ export const resultReviewService = {
       const reviewWinnerParticipant = isWinnerApprovalDecision(input.decision)
         ? resolveReviewWinnerParticipant(participants, claim, input.decision)
         : null;
-      const evidenceItems = (await resultQueries.listEvidenceForRoom(room.id, client)).filter((item) => item.result_claim_id === claim.id);
-      const resultResponses = (await resultQueries.listResponsesForRoom(room.id, client)).filter((response) => response.result_claim_id === claim.id);
-      const proofRequests = (await resultQueries.listProofRequestsForRoom(room.id, client)).filter((request) => request.result_claim_id === claim.id);
-      const proofRequestResponses = (await resultQueries.listProofRequestResponsesForRoom(room.id, client)).filter((response) => response.result_claim_id === claim.id);
+      const evidenceItems = (await resultQueries.listEvidenceForRoom(room.id, client)).filter(
+        (item) => item.result_claim_id === claim.id,
+      );
+      const resultResponses = (await resultQueries.listResponsesForRoom(room.id, client)).filter(
+        (response) => response.result_claim_id === claim.id,
+      );
+      const proofRequests = (await resultQueries.listProofRequestsForRoom(room.id, client)).filter(
+        (request) => request.result_claim_id === claim.id,
+      );
+      const proofRequestResponses = (await resultQueries.listProofRequestResponsesForRoom(room.id, client)).filter(
+        (response) => response.result_claim_id === claim.id,
+      );
 
       const statusByDecision: Record<ResultReviewDecision, ResultClaimStatus> = {
         approve_claim: "admin_approved",
@@ -1444,7 +1718,7 @@ export const resultReviewService = {
         proof_request_timeout_awarded: "admin_approved",
         reject_claim: "admin_rejected",
         mark_disputed: "opponent_disputed",
-        void_match: "admin_rejected"
+        void_match: "admin_rejected",
       };
       const roomStatusByDecision: Record<ResultReviewDecision, MatchRoomStatus> = {
         approve_claim: "settlement_pending",
@@ -1455,7 +1729,7 @@ export const resultReviewService = {
         proof_request_timeout_awarded: "settlement_pending",
         reject_claim: "under_review",
         mark_disputed: "disputed",
-        void_match: "voided"
+        void_match: "voided",
       };
 
       const reviewMetadata = {
@@ -1466,9 +1740,9 @@ export const resultReviewService = {
           responses: resultResponses,
           proofRequests,
           proofRequestResponses,
-          awardedWinnerParticipantId: reviewWinnerParticipant?.id
+          awardedWinnerParticipantId: reviewWinnerParticipant?.id,
         }),
-        review_source: reviewSource(input.actor)
+        review_source: reviewSource(input.actor),
       };
 
       const review = await resultQueries.createReview(
@@ -1478,9 +1752,9 @@ export const resultReviewService = {
           winnerParticipantId: reviewWinnerParticipant?.id,
           actorUserId: input.actor.id,
           note: input.note,
-          metadata: reviewMetadata
+          metadata: reviewMetadata,
         },
-        client
+        client,
       );
 
       const updatedClaim = reviewWinnerParticipant
@@ -1495,28 +1769,39 @@ export const resultReviewService = {
                 award_reason: awardReason(decisionToRecord),
                 review_source: reviewSource(input.actor),
                 original_claimed_winner_participant_id: claim.claimed_winner_participant_id,
-                awarded_winner_participant_id: reviewWinnerParticipant.id
-              }
+                awarded_winner_participant_id: reviewWinnerParticipant.id,
+              },
             },
-            client
+            client,
           )
         : await resultQueries.updateClaimStatus(
             claim.id,
             statusByDecision[input.decision],
             client,
             input.actor.id,
-            input.note
+            input.note,
           );
-      await transitionRoomIfNeeded(room, roomStatusByDecision[input.decision], input.actor.id, `result_review_${decisionToRecord}`, {
-        result_claim_id: claim.id,
-        review_id: review.id,
-        review_source: reviewSource(input.actor),
-        winner_participant_id: reviewWinnerParticipant?.id
-      }, client);
+      await transitionRoomIfNeeded(
+        room,
+        roomStatusByDecision[input.decision],
+        input.actor.id,
+        `result_review_${decisionToRecord}`,
+        {
+          result_claim_id: claim.id,
+          review_id: review.id,
+          review_source: reviewSource(input.actor),
+          winner_participant_id: reviewWinnerParticipant?.id,
+        },
+        client,
+      );
       // SURGE_E2_ADJUDICATION: dispute/no-response review can qualify; reject/void revokes.
       await surgeQualificationService.applyReviewDecision(
-        { resultClaimId: claim.id, decision: decisionToRecord, actorUserId: input.actor.id },
-        client
+        {
+          resultClaimId: claim.id,
+          decision: decisionToRecord,
+          actorUserId: input.actor.id,
+        },
+        client,
       );
 
       if (reviewWinnerParticipant) {
@@ -1527,9 +1812,9 @@ export const resultReviewService = {
             participants,
             actorUserId: input.actor.id,
             resultClaimId: claim.id,
-            scoreSummary: claim.score_summary ?? undefined
+            scoreSummary: claim.score_summary ?? undefined,
           },
-          client
+          client,
         );
         await settlementService.autoReserveApprovedSettlement(
           {
@@ -1545,10 +1830,10 @@ export const resultReviewService = {
               awarded_winner_participant_id: reviewWinnerParticipant.id,
               opponent_response_due_at: reviewClaimSnapshot.opponent_response_due_at,
               opponent_response_reminder_sent_at: reviewClaimSnapshot.opponent_response_reminder_sent_at,
-              opponent_response_overdue_at: reviewClaimSnapshot.opponent_response_overdue_at
-            }
+              opponent_response_overdue_at: reviewClaimSnapshot.opponent_response_overdue_at,
+            },
           },
-          client
+          client,
         );
       }
       if (input.decision === "void_match") {
@@ -1563,10 +1848,10 @@ export const resultReviewService = {
               result_claim_id: claim.id,
               result_review_id: review.id,
               player_response_count: resultResponses.length,
-              evidence_item_count: evidenceItems.length
-            }
+              evidence_item_count: evidenceItems.length,
+            },
           },
-          client
+          client,
         );
       }
       await realtimeEventService.emitMatchRoomEvent(
@@ -1579,10 +1864,10 @@ export const resultReviewService = {
           payload: {
             decision: decisionToRecord,
             status: updatedClaim.status,
-            winner_participant_id: reviewWinnerParticipant?.id
-          }
+            winner_participant_id: reviewWinnerParticipant?.id,
+          },
         },
-        client
+        client,
       );
       await realtimeEventService.emitForOperators(
         {
@@ -1594,13 +1879,19 @@ export const resultReviewService = {
           payload: {
             status: updatedClaim.status,
             decision: decisionToRecord,
-            winner_participant_id: reviewWinnerParticipant?.id
-          }
+            winner_participant_id: reviewWinnerParticipant?.id,
+          },
         },
-        client
+        client,
       );
       const reviewNotice = reviewNotificationCopy(decisionToRecord);
-      for (const userId of [...new Set(participants.filter((participant) => participant.participant_status === "joined").map((participant) => participant.user_id))]) {
+      for (const userId of [
+        ...new Set(
+          participants
+            .filter((participant) => participant.participant_status === "joined")
+            .map((participant) => participant.user_id),
+        ),
+      ]) {
         await createNotificationAndRealtime(
           {
             userId,
@@ -1617,10 +1908,10 @@ export const resultReviewService = {
               award_reason: awardReason(decisionToRecord),
               review_source: reviewSource(input.actor),
               winner_participant_id: reviewWinnerParticipant?.id,
-              refund_basis: decisionToRecord === "void_match" ? "match_voided_no_winner" : undefined
-            }
+              refund_basis: decisionToRecord === "void_match" ? "match_voided_no_winner" : undefined,
+            },
           },
-          client
+          client,
         );
       }
 
@@ -1629,7 +1920,13 @@ export const resultReviewService = {
         event: `result_claim.reviewed.${decisionToRecord}`,
         actor: input.actor,
         message: "Result claim reviewed.",
-        metadata: { match_room_id: room.id, result_claim_id: claim.id, decision: decisionToRecord, review_source: reviewSource(input.actor), winner_participant_id: reviewWinnerParticipant?.id }
+        metadata: {
+          match_room_id: room.id,
+          result_claim_id: claim.id,
+          decision: decisionToRecord,
+          review_source: reviewSource(input.actor),
+          winner_participant_id: reviewWinnerParticipant?.id,
+        },
       });
 
       return updatedClaim;
@@ -1639,5 +1936,5 @@ export const resultReviewService = {
     } finally {
       client.release();
     }
-  }
+  },
 };

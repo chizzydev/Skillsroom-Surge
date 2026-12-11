@@ -21,7 +21,7 @@ import { communityReferralService } from "./communityReferralService.js";
 import { assertMatchTransition } from "./matchStateMachine.js";
 import { realtimeEventService } from "./realtimeEventService.js";
 import { securityEventService } from "./securityEventService.js";
-import { lockCandidateAssignment, assertCandidateUnassigned, formationStatus } from "./matchFormation.js";
+import { lockFormationAssignments, assertCandidateUnassigned, formationStatus,requireOrdinaryFormationPath,recordOrdinaryFormation } from "./matchFormation.js";
 
 function generateRoomCode() {
   return randomBytes(5)
@@ -181,7 +181,6 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status,
         },
         client,
       );
@@ -295,7 +294,6 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status,
         },
         client,
       );
@@ -453,13 +451,14 @@ export const matchRoomService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
-      await lockCandidateAssignment(actor.id, client);
+      const reference=(await client.query('SELECT creator_user_id FROM match_challenges WHERE id=$1',[challengeId])).rows[0];
+      if(!reference)throw new AppError('Challenge was not found.',404,'CHALLENGE_NOT_FOUND');
+      await lockFormationAssignments([actor.id,reference.creator_user_id],client);
       await appUserQueries.upsert(
         {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status,
         },
         client,
       );
@@ -502,6 +501,8 @@ export const matchRoomService = {
       }
 
       await assertCandidateUnassigned(actor.id, client);
+      await assertCandidateUnassigned(challenge.creator_user_id,client);
+      await requireOrdinaryFormationPath(room.id,client);
 
       const participant = await matchRoomQueries.createParticipant(
         {
@@ -516,6 +517,7 @@ export const matchRoomService = {
       const nextStatus = await formationStatus(room, client);
       const updatedRoom = await matchRoomQueries.updateStatus(room.id, nextStatus, client);
       const acceptedChallenge = await challengeQueries.markAccepted(challenge.id, actor.id, client);
+      await recordOrdinaryFormation(room.id,actor,client);
 
       await matchRoomQueries.createStateEvent(
         {
@@ -630,7 +632,6 @@ export const matchRoomService = {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status,
         },
         client,
       );
@@ -809,13 +810,15 @@ export const matchRoomService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
-      await lockCandidateAssignment(actor.id, client);
+      const reference=(await client.query('SELECT id,created_by_user_id FROM match_rooms WHERE room_code=$1',[roomCode.toUpperCase()])).rows[0];
+      if(!reference)throw new AppError('Match room was not found.',404,'MATCH_ROOM_NOT_FOUND');
+      await lockFormationAssignments([actor.id,reference.created_by_user_id],client);
+      const linkedChallenge=(await client.query('SELECT id,status FROM match_challenges WHERE match_room_id=$1 FOR UPDATE',[reference.id])).rows[0];
       await appUserQueries.upsert(
         {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status,
         },
         client,
       );
@@ -834,6 +837,8 @@ export const matchRoomService = {
       }
       assertRoomCanBeJoined(room);
       await assertCandidateUnassigned(actor.id, client);
+      await assertCandidateUnassigned(room.created_by_user_id,client);
+      await requireOrdinaryFormationPath(room.id,client);
 
       const joinedCount = await matchRoomQueries.countJoinedParticipants(room.id, client);
       if (joinedCount >= room.max_participants) {
@@ -853,6 +858,8 @@ export const matchRoomService = {
 
       const nextStatus = await formationStatus(room, client);
       const updatedRoom = await matchRoomQueries.updateStatus(room.id, nextStatus, client);
+      if(linkedChallenge?.status==='open')await challengeQueries.markAccepted(linkedChallenge.id,actor.id,client);
+      await recordOrdinaryFormation(room.id,actor,client);
       await matchRoomQueries.createStateEvent(
         {
           matchRoomId: room.id,
@@ -906,7 +913,6 @@ export const matchRoomService = {
           id: input.actor.id,
           email: input.actor.email,
           role: input.actor.role,
-          status: input.actor.status,
         },
         client,
       );
@@ -1010,7 +1016,6 @@ export const matchRoomService = {
           id: actor.id,
           email: actor.email,
           role: actor.role,
-          status: actor.status,
         },
         client,
       );

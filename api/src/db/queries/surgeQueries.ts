@@ -106,7 +106,11 @@ export const surgeQueries = {
        + CASE WHEN LOWER(rw.skill_level)=LOWER($5) THEN 2 ELSE 0 END)::int AS compatibility_score
       FROM surge_ready_windows rw
       LEFT JOIN player_profiles pp ON pp.user_id=rw.user_id
-      WHERE rw.status='ready' AND rw.expires_at>NOW() AND rw.user_id<>$1 AND rw.game_id=$2
+      WHERE rw.status='ready' AND rw.starts_at<=NOW() AND rw.expires_at>NOW() AND rw.user_id<>$1 AND rw.game_id=$2
+        AND EXISTS(SELECT 1 FROM app_users u WHERE u.id=rw.user_id AND u.status='active' AND u.moderation_status NOT IN ('restricted','suspended','banned'))
+        AND pp.age_confirmed_at IS NOT NULL
+        AND EXISTS(SELECT 1 FROM user_game_accounts a WHERE a.user_id=rw.user_id AND a.game_id=rw.game_id AND a.is_primary)
+        AND NOT EXISTS(SELECT 1 FROM match_participants p JOIN match_rooms busy ON busy.id=p.match_room_id WHERE p.user_id=rw.user_id AND p.participant_status='joined' AND busy.status IN ('awaiting_funding','funding_review','funded','active','awaiting_results','under_review','disputed','settlement_pending'))
         AND (LOWER(rw.platform)=LOWER($3) OR LOWER(rw.platform)='cross-play' OR LOWER($3)='cross-play')
         AND (LOWER(rw.region)=LOWER($4) OR LOWER(rw.region)='any region' OR LOWER($4)='any region')
         AND (LOWER(rw.skill_level)=LOWER($5) OR LOWER(rw.skill_level)='any' OR LOWER($5)='any')
@@ -123,7 +127,7 @@ export const surgeQueries = {
     const result=await db.query<SurgeOffer>(`INSERT INTO surge_offers
       (demand_id,ready_window_id,recipient_user_id,status,incentive_tier,incentive_reference_usd,expires_at,delivered_at,metadata)
       VALUES($1::uuid,$2::uuid,$3::text,'delivered',$4::text,$5::numeric,$6::timestamptz,NOW(),jsonb_build_object('dispatch',$7::text,'reference_reward_usd',$5::numeric))
-      ON CONFLICT(demand_id,recipient_user_id) DO UPDATE SET
+      ON CONFLICT(demand_id,recipient_user_id) WHERE network_round_id IS NULL DO UPDATE SET
         ready_window_id=EXCLUDED.ready_window_id,
         status=CASE WHEN surge_offers.status='accepted' THEN surge_offers.status ELSE 'delivered' END,
         incentive_tier=CASE WHEN surge_offers.status='accepted' THEN surge_offers.incentive_tier ELSE EXCLUDED.incentive_tier END,

@@ -95,7 +95,7 @@ export const internalJobQueries = {
     return result.rows;
   },
 
-  markCompleted: async (jobId: string, db: Queryable = dbPool): Promise<void> => {
+  markCompleted: async (jobId: string, lease: {workerId:string;attempt:number}, db: Queryable = dbPool): Promise<void> => {
     await db.query(
       `UPDATE internal_jobs
        SET status = 'completed',
@@ -104,13 +104,13 @@ export const internalJobQueries = {
            locked_by = NULL,
            last_error = NULL,
            updated_at = NOW()
-       WHERE id = $1`,
-      [jobId]
+       WHERE id = $1 AND status='running' AND locked_by=$2 AND attempts=$3`,
+      [jobId,lease.workerId,lease.attempt]
     );
   },
 
   markFailed: async (
-    input: { jobId: string; error: string; retryDelaySeconds: number },
+    input: { jobId: string; error: string; retryDelaySeconds: number; workerId:string; attempt:number },
     db: Queryable = dbPool
   ): Promise<void> => {
     await db.query(
@@ -121,8 +121,8 @@ export const internalJobQueries = {
            locked_by = NULL,
            last_error = $3,
            updated_at = NOW()
-       WHERE id = $1`,
-      [input.jobId, input.retryDelaySeconds, input.error.slice(0, 1000)]
+       WHERE id = $1 AND status='running' AND locked_by=$4 AND attempts=$5`,
+      [input.jobId, input.retryDelaySeconds, input.error.slice(0, 1000),input.workerId,input.attempt]
     );
   },
 

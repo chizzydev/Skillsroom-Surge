@@ -30,6 +30,7 @@ import { surgeRulesets } from '../catalog'
 import type { MatchRoom } from '../../../types/api'
 import { useAppCluster } from '../../cluster/data-access/cluster-provider'
 import { runWalletOperation } from '../wallet-operation'
+import { verifySelectedWallet, disconnectVerifiedWallet } from '../verified-wallet'
 
 type Skill = 'beginner' | 'casual' | 'competitive' | 'expert' | 'any'
 type Notice = { tone: 'error' | 'success' | 'info'; message: string } | null
@@ -157,8 +158,27 @@ export function SurgeScreen() {
     if (walletBusy || !userId) return
     setWalletBusy(true)
     try {
-      await runWalletOperation(userId, 'connect', () => wallet.connect())
-      setNotice({ tone: 'success', message: 'Wallet connected. Reward payouts use this selected account.' })
+      await runWalletOperation(userId, 'connect', async () => {
+        await wallet.connect()
+        const address = wallet.store.$selectedAccount.get()?.address?.toString()
+        if (!address) throw new Error('Choose a wallet account before verifying.')
+        await verifySelectedWallet({
+          userId,
+          address,
+          chain: wallet.chain ?? 'solana:devnet',
+          sign: async (message) => {
+            const signed = await wallet.signMessages(message)
+            if (wallet.store.$selectedAccount.get()?.address?.toString() !== address)
+              throw new Error('Wallet account changed while signing. Reconnect the selected account.')
+            return signed
+          },
+          force: true,
+        })
+      })
+      setNotice({
+        tone: 'success',
+        message: 'Wallet signature verified for this Skillsroom session. Rewards use this account.',
+      })
     } catch (error) {
       setNotice({ tone: 'error', message: plainApiError(error, 'Could not connect your wallet.') })
     } finally {
@@ -170,6 +190,7 @@ export function SurgeScreen() {
     setWalletBusy(true)
     try {
       await runWalletOperation(userId, 'disconnect', async () => {
+        await disconnectVerifiedWallet()
         const token = wallet.store.$authToken.get()
         if (token)
           await transact(async (session) => {
@@ -277,7 +298,7 @@ export function SurgeScreen() {
       setNotice({ tone: 'error', message: plainApiError(error, 'Could not lock the CoinGecko quote.') }),
   })
   const payoutMutation = useMutation({
-    mutationFn: (entitlementId: string) => {
+    mutationFn: async (entitlementId: string) => {
       const entitlement = surgeQuery.data?.reward_entitlements.find((item) => item.id === entitlementId)
       if (!entitlement) throw new Error('Refresh Surge before requesting this reward.')
       const walletAddress = payoutRecipient({
@@ -286,6 +307,18 @@ export function SurgeScreen() {
         status: entitlement.status,
         boundAddress: entitlement.wallet_address,
       })
+      if (entitlement.status === 'quoted' && userId) {
+        await runWalletOperation(userId, 'connect', () =>
+          verifySelectedWallet({
+            userId,
+            address: walletAddress,
+            chain: wallet.chain ?? 'solana:devnet',
+            sign: wallet.signMessages,
+          }),
+        )
+      }
+      if (wallet.store.$selectedAccount.get()?.address?.toString() !== walletAddress)
+        throw new Error('Wallet account changed. Verify the selected account before paying.')
       return payoutSurgeRewardEntitlement(entitlementId, walletAddress)
     },
     onSuccess: async (result) => {

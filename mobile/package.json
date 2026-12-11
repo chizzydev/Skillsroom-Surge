@@ -16,7 +16,8 @@
     "start": "expo start",
     "web": "expo start --web",
     "test:e5b": "node --experimental-strip-types tests/run-e5b.mjs",
-    "test:surge": "node --experimental-strip-types tests/surge-integration.mjs"
+    "test:surge": "node --experimental-strip-types tests/surge-integration.mjs",
+    "test:network": "node tests/network-identity.mjs"
   },
   "displayName": "Skillsroom Surge",
   "description": "Skillsroom Surge championship mobile shell",

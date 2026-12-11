@@ -882,7 +882,7 @@ export const matchRoomQueries = {
          metadata
        )
        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-       ON CONFLICT (tournament_match_id, user_id)
+         ON CONFLICT (tournament_match_id, user_id, match_room_id)
        DO UPDATE SET metadata = tournament_match_check_ins.metadata || EXCLUDED.metadata
        RETURNING *`,
       [

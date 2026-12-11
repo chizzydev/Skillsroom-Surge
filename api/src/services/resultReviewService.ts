@@ -1,4 +1,5 @@
 import { dbPool } from "../config/db.js";
+import { networkTrustService } from "./network/trustService.js";
 import { appUserQueries } from "../db/queries/appUserQueries.js";
 import { communityQueries } from "../db/queries/communityQueries.js";
 import { matchRoomQueries } from "../db/queries/matchRoomQueries.js";
@@ -741,6 +742,7 @@ export const resultReviewService = {
         );
       }
 
+      await networkTrustService.inspectClaim(room.id, claim.id, input.actor.id, client);
       // SURGE_E2_PENDING: an accepted Surge offer becomes pending only after result evidence exists.
       await surgeQualificationService.ensurePendingForClaim(
         {

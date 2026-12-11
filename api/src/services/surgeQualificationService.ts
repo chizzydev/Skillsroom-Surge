@@ -4,6 +4,7 @@ import type { ResultReviewDecision } from "../types/domain.js";
 import { realtimeEventService } from "./realtimeEventService.js";
 import { surgeQualificationOutcomeForReviewDecision } from "./surgeQualificationPolicy.js";
 import { surgeRewardEntitlementService } from "./surgeRewardEntitlementService.js";
+import { networkTrustService } from "./network/trustService.js";
 
 async function emitQualificationEvent(
   qualification: SurgeParticipationQualification | null,
@@ -51,6 +52,15 @@ export const surgeQualificationService = {
     db: Queryable
   ) => {
     if (input.response === "agree") {
+      const claim=(await db.query("SELECT match_room_id,claimant_user_id FROM match_result_claims WHERE id=$1",[input.resultClaimId])).rows[0];
+      if(claim)await networkTrustService.inspectClaim(claim.match_room_id,input.resultClaimId,claim.claimant_user_id,db);
+      const held=(await db.query(`SELECT 1 FROM room_moderation_holds h JOIN surge_demands d ON d.match_room_id=h.match_room_id JOIN network_shortages s ON s.demand_id=d.id
+        WHERE h.match_room_id=$1 AND h.status='active'`,[claim?.match_room_id])).rowCount;
+      if(held){
+        const blocked=await surgeQualificationQueries.markBlocked({resultClaimId:input.resultClaimId,actorUserId:input.actorUserId},db);
+        await emitQualificationEvent(blocked,"surge.participation.blocked",input.actorUserId,db);
+        return blocked;
+      }
       const qualification = await surgeQualificationQueries.markQualified(
         {
           resultClaimId: input.resultClaimId,

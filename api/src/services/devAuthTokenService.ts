@@ -32,6 +32,7 @@ export function createDevAccessToken(input: {
   role: UserRole;
   status?: AuthenticatedUser["status"];
   ttlSeconds?: number;
+  sessionId?: string;
 }) {
   if (env.NODE_ENV === "production") {
     throw new AppError("Development tokens are disabled in production.", 403, "DEV_AUTH_DISABLED");
@@ -40,6 +41,7 @@ export function createDevAccessToken(input: {
   const issuedAt = Math.floor(Date.now() / 1000);
   const payload = {
     sub: input.id,
+    sid: input.sessionId,
     email: input.email,
     role: input.role,
     status: input.status ?? "active",

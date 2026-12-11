@@ -20,6 +20,8 @@ import { streamingAccountsRouter } from "./streamingAccounts.js";
 import { surgeRouter } from "./surge.js";
 import { tournamentsRouter } from "./tournaments.js";
 import { walletRouter } from "./wallet.js";
+import { networkIdentityRouter } from "./networkIdentity.js";
+import { networkRouter } from "./network.js";
 
 export function registerRoutes(app: Express) {
   app.use("/health", healthRouter);
@@ -36,6 +38,8 @@ export function registerRoutes(app: Express) {
   app.use("/surge", surgeRouter);
   app.use("/tournaments", tournamentsRouter);
   app.use("/wallet", walletRouter);
+  app.use("/network/wallet", networkIdentityRouter);
+  app.use("/network", networkRouter);
   app.use("/admin/funding", adminFundingRouter);
   app.use("/admin/analytics", adminAnalyticsRouter);
   app.use("/admin/ladders", adminLaddersRouter);

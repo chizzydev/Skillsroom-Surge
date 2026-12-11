@@ -2,10 +2,25 @@ import type { Queryable } from "../db/dbTypes.js";
 import type { MatchRoom } from "../types/domain.js";
 import { AppError } from "../utils/AppError.js";
 import { assertMatchTransition } from "./matchStateMachine.js";
+import { networkAudit } from "./network/networkDb.js";
+import type { AuthenticatedUser } from "../types/auth.js";
 
 export async function lockCandidateAssignment(userId: string, db: Queryable) {
   await db.query("SET LOCAL lock_timeout='5s'");
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('match-assignment:'||$1::text,0))", [userId]);
+}
+export async function lockFormationAssignments(users:string[],db:Queryable){
+  for(const id of [...new Set(users)].sort())await lockCandidateAssignment(id,db);
+}
+export async function requireOrdinaryFormationPath(roomId:string,db:Queryable){
+  if((await db.query(`SELECT 1 FROM network_shortages s JOIN surge_demands d ON d.id=s.demand_id JOIN network_campaigns c ON c.id=s.campaign_id WHERE d.match_room_id=$1 AND
+    (s.kind='event' OR (c.status='active' AND d.status='open') OR EXISTS(SELECT 1 FROM network_dispatch_rounds r JOIN network_reservations n ON n.round_id=r.id WHERE r.shortage_id=s.id AND n.state NOT IN ('released','completed_free')))`,[roomId])).rowCount)
+    throw new AppError('Accept the current Surge offer so the reserved obligation and event slot stay consistent.',409,'NETWORK_OFFER_REQUIRED');
+}
+export async function recordOrdinaryFormation(roomId:string,actor:AuthenticatedUser,db:Queryable){
+  const s=(await db.query(`UPDATE surge_demands d SET status='matched',matched_at=clock_timestamp(),matched_by_user_id=$2,metadata=metadata||'{"formation_origin":"organic_unpaid"}'::jsonb,updated_at=clock_timestamp()
+    WHERE d.match_room_id=$1 AND EXISTS(SELECT 1 FROM network_shortages s WHERE s.demand_id=d.id AND s.kind='match') RETURNING d.id`,[roomId,actor.id])).rows[0];
+  if(s)await networkAudit(db,{event:'shortage.organic_unpaid_fill',type:'surge_demand',id:s.id,actor,to:'matched',details:{match_room_id:roomId}});
 }
 export async function assertCandidateUnassigned(userId: string, db: Queryable) {
   const active = (

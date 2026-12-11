@@ -1,14 +1,16 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, sign } from "node:crypto";
 import bs58 from "bs58";
 import { Keypair, SystemInstruction, Transaction } from "@solana/web3.js";
 import { dbPool } from "../../config/db.js";
 import { DEVNET_GENESIS, type SurgeEconomicRuntime, type SurgeRpc } from "../surgeEconomicRuntime.js";
+import { walletIdentityService } from "../network/walletIdentityService.js";
+import type { AuthenticatedUser } from "../../types/auth.js";
 export const economicTraces: Record<string, unknown>[][] = [];
 
 // Network boundary double only. The database, signed bytes and service transactions are real.
 export function controlledRuntime() {
   const payer = Keypair.generate(),
-    destination = Keypair.generate().publicKey.toBase58();
+    recipient = Keypair.generate(), destination = recipient.publicKey.toBase58();
   const now = new Date("2026-12-11T12:00:00.000Z");
   const ledger = new Map<string, { hash: string; amounts: string[]; executed: boolean }>();
   const trace: Record<string, unknown>[] = [];
@@ -112,6 +114,11 @@ export function controlledRuntime() {
     ledger,
     trace,
     destination,
+    bind: async (actor: AuthenticatedUser) => {
+      const challenge = await walletIdentityService.challenge({address:destination,chain:"solana:devnet",purpose:"link"},actor);
+      const key=createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'),Buffer.from(recipient.secretKey.subarray(0,32))]),format:'der',type:'pkcs8'});
+      return walletIdentityService.verify({challengeId:challenge.id,signature:sign(null,Buffer.from(challenge.message),key).toString('base64'),recoveryToken:challenge.recovery_token},actor);
+    },
     counts: () => ({ sendCount, signerCount, rpcCount, marketCount }),
   };
 }

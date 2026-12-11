@@ -24,6 +24,7 @@ import { createApp } from "../../app.js";
 import { createDevAccessToken } from "../devAuthTokenService.js";
 import { surgeEconomicRuntime } from "../surgeEconomicRuntime.js";
 import { riskService } from "../riskService.js";
+import { walletIdentityService } from "../network/walletIdentityService.js";
 
 async function qualified(paid = true) {
   const f = await economicFixture(0, paid);
@@ -59,6 +60,7 @@ async function quoted() {
   const f = await qualified(),
     net = controlledRuntime();
   await createSurgeRewardQuoteService(net.runtime).quoteEntitlement(f.e.id, f.b);
+  await net.bind(f.b);
   return { f, net };
 }
 function deferred() {
@@ -514,13 +516,15 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)("E5D real PostgreSQL economi
           .post(`/surge/offers/${id}/accept`)
           .set("Authorization", `Bearer ${createDevAccessToken(actor)}`);
     const pending = [Promise.resolve(call(f.offer.id, f.b)), Promise.resolve(call(offer.id, other.b))];
-    // Both request connections start behind the held challenge row.
+    // Both operations wait behind the held challenge: one directly and one at
+    // the shared creator assignment lock acquired before the challenge lock.
     let waiting = 0;
     for (let i = 0; i < 200 && waiting < 2; i++) {
       waiting = Number(
         (
           await dbPool.query(
-            "SELECT count(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT * FROM match_challenges WHERE id = $1 FOR UPDATE%'",
+            "SELECT count(*) n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND application_name=ANY($1::text[])",
+            [[`surge-accept:${f.offer.id}`,`surge-accept:${offer.id}`]],
           )
         ).rows[0].n,
       );
@@ -718,6 +722,7 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)("E5D real PostgreSQL economi
           pay = createSurgeRewardPayoutService(net.runtime);
         if (stage !== "pending_quote") await quote.quoteEntitlement(f.e.id, f.b);
         if (stage === "payout_pending") {
+          await net.bind(f.b);
           net.runtime.checkpoint = async (n) => {
             if (n === "payout.reserved") throw new Error("Pause");
           };
@@ -847,6 +852,7 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)("E5D real PostgreSQL economi
       net = controlledRuntime(),
       app = createApp(),
       token = createDevAccessToken(f.b);
+    await net.bind(f.b);
     const quote = vi
       .spyOn(surgeRewardQuoteService, "quoteEntitlement")
       .mockImplementation(createSurgeRewardQuoteService(net.runtime).quoteEntitlement);
@@ -875,7 +881,7 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)("E5D real PostgreSQL economi
       const paid = await request(app)
         .post(`/surge/reward-entitlements/${f.e.id}/payout`)
         .set("Authorization", `Bearer ${token}`)
-        .send({ wallet_address: net.destination });
+        .send({});
       expect(paid.status).toBe(200);
       expect(paid.body).toMatchObject({
         ok: true,
@@ -1123,5 +1129,22 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)("E5D real PostgreSQL economi
     await expect(
       createSurgeRewardQuoteService(controlledRuntime().runtime).quoteEntitlement(f.e.id, f.b),
     ).rejects.toMatchObject({ code: "SURGE_QUALIFICATION_NOT_PAYABLE" });
+  });
+  it('wallet authorization revoked before a reserved first broadcast cannot create a new effect',async()=>{
+    const {f,net}=await quoted();net.runtime.checkpoint=async name=>{if(name==='payout.reserved')throw new Error('Controlled stop before broadcast');};
+    const pay=createSurgeRewardPayoutService(net.runtime);
+    await expect(pay.payEntitlement(f.e.id,undefined,f.b)).rejects.toThrow('Controlled stop before broadcast');
+    await walletIdentityService.disconnect(f.b);net.runtime.checkpoint=async()=>{};
+    await expect(pay.payEntitlement(f.e.id,undefined,f.b)).rejects.toMatchObject({code:'WALLET_AUTHORIZATION_REQUIRED'});
+    expect(net.counts().sendCount).toBe(0);expect(net.counts().signerCount).toBe(1);
+  });
+  it('serializes wallet disconnect behind first broadcast and preserves an already-paid retry fact',async()=>{
+    const {f,net}=await quoted(),entered=deferred(),release=deferred();
+    net.runtime.checkpoint=async name=>{if(name==='payout.broadcastIntentCommitted'){entered.resolve();await release.promise;}};
+    const pay=createSurgeRewardPayoutService(net.runtime),pending=pay.payEntitlement(f.e.id,undefined,f.b);await entered.promise;
+    const disconnect=walletIdentityService.disconnect(f.b);
+    try{await blockedConnections("SELECT pg_advisory_xact_lock(hashtextextended('network-wallet-user:%");}finally{release.resolve();}
+    await pending;await disconnect;
+    expect((await pay.payEntitlement(f.e.id,undefined,f.b)).entitlement.status).toBe('paid');expect(net.counts().sendCount).toBe(1);
   });
 });

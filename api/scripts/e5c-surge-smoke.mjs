@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import pg from 'pg'
+import process from 'node:process'
+import { URL } from 'node:url'
+import console from 'node:console'
+const { fetch } = globalThis
 
 // Explicit opt-in: never infer credentials or connect to the historical witness.
 const databaseUrl = process.env.SURGE_SMOKE_DATABASE_URL

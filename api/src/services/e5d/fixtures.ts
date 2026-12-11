@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { dbPool } from "../../config/db.js";
+import { authQueries } from "../../db/queries/authQueries.js";
 import type { AuthenticatedUser } from "../../types/auth.js";
 export const fixtureManifest: Array<{
   id: string;
@@ -40,8 +41,10 @@ export async function economicFixture(entry = 0, paid = true) {
   const a = actor("a"),
     b = actor("b"),
     reviewer = actor("reviewer", "owner");
-  for (const user of [a, b, reviewer])
+  for (const user of [a, b, reviewer]) {
     await dbPool.query("INSERT INTO app_users(id,role,status) VALUES($1,$2,'active')", [user.id, user.role]);
+    user.sessionId = (await authQueries.createSession({userId:user.id,refreshTokenHash:randomUUID(),expiresAt:new Date(Date.now()+86400000)})).id;
+  }
   const game = (
     await dbPool.query("INSERT INTO games(slug,name,platform) VALUES($1,'E5D synthetic game','Mobile') RETURNING *", [
       `e5d-${id}`,

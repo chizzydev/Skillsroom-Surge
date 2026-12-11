@@ -10,4 +10,5 @@ export const createSurgeReadyWindowSchema=z.object({
 export const surgeChallengeParamsSchema=z.object({challengeId:z.string().uuid()});
 export const surgeOfferParamsSchema=z.object({offerId:z.string().uuid()});
 export const surgeRewardEntitlementParamsSchema=z.object({entitlementId:z.string().uuid()});
-export const surgeRewardPayoutSchema=z.object({wallet_address:z.string().trim().min(32).max(64)});
+// Compatibility assertion only. The service derives the actual destination from a verified session.
+export const surgeRewardPayoutSchema=z.object({wallet_address:z.string().trim().min(32).max(64).optional()}).strict();

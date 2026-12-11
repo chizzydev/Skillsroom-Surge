@@ -18,6 +18,8 @@ import {
 } from "./surgeEconomicRuntime.js";
 import { lockedRewardLamports } from "./surgeRewardPayoutPolicy.js";
 import { realtimeEventService } from "./realtimeEventService.js";
+import { walletIdentityService } from "./network/walletIdentityService.js";
+import { networkTrustService } from "./network/trustService.js";
 
 const hash = (raw: Uint8Array) => createHash("sha256").update(raw).digest("hex");
 function wallet(value: string) {
@@ -80,6 +82,9 @@ function checkedReservation(e: SurgeRewardEntitlement) {
 }
 
 export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = surgeEconomicRuntime) {
+  async function inspectTrust(client:PoolClient,id:string){
+    await client.query('BEGIN');await networkTrustService.inspectEntitlement(id,client);await client.query('COMMIT');
+  }
   async function metadata(client: PoolClient, e: SurgeRewardEntitlement, patch: Record<string, unknown>) {
     const updated = (
       await client.query<SurgeRewardEntitlement>(
@@ -90,7 +95,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
     if (!updated) throw new AppError("Reserved entitlement disappeared.", 409, "SURGE_PAYOUT_RESERVATION_INVALID");
     return updated;
   }
-  async function finalize(client: PoolClient, e: SurgeRewardEntitlement, commitment: string, actor: AuthenticatedUser) {
+  async function finalize(client: PoolClient, e: SurgeRewardEntitlement, commitment: string, actor: AuthenticatedUser,slot:number) {
     await client.query("BEGIN");
     const paid = await queries.markPaidIfPending(
       {
@@ -99,6 +104,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         metadata: {
           payout_confirmed_commitment: commitment,
           payout_confirmed_at: runtime.now().toISOString(),
+          payout_confirmed_slot:slot,
           payout_reconciliation_state: "confirmed",
           payout_exact_locked_lamports: e.reward_lamports,
         },
@@ -149,7 +155,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         signature: e.transaction_signature!,
       });
       return {
-        e: await finalize(client, e, status.confirmationStatus, actor),
+        e: await finalize(client, e, status.confirmationStatus, actor,status.slot),
         final: true,
         terminal: false,
       };
@@ -167,20 +173,24 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
       terminal: height > Number(e.metadata.payout_last_valid_block_height),
     };
   }
-  async function execute(id: string, walletAddress: string, actor: AuthenticatedUser, queryOnly: boolean) {
-    const requested = wallet(walletAddress);
+  async function execute(id: string, walletAddress: string | undefined, actor: AuthenticatedUser, queryOnly: boolean) {
     await runtime.checkpoint("payout.beforeLock", { entitlementId: id });
     return withSurgeEconomicLock(id, actor.id, async (client) => {
       let e = (await queries.findByIdForRecipient(id, actor.id, client))!;
-      if ((e.status === "paid" || e.status === "payout_pending") && e.wallet_address !== requested)
+      let requested = walletAddress === undefined ? e.wallet_address : wallet(walletAddress);
+      if ((e.status === "paid" || e.status === "payout_pending") && requested && e.wallet_address !== requested)
         throw new AppError("This payout is bound to another wallet.", 409, "SURGE_PAYOUT_WALLET_ALREADY_BOUND");
       if (e.status === "paid") return { entitlement: e, reused: true, broadcast: false };
       if (e.status !== "quoted" && e.status !== "payout_pending")
         throw new AppError("A locked quote is required before payout.", 409, "SURGE_PAYOUT_NOT_QUOTED");
       const reused = e.status === "payout_pending";
       if (e.status === "quoted") {
+        await inspectTrust(client,id);
         await assertSurgePayable(id, actor.id, client);
         if (queryOnly) return { entitlement: e, reused: true, broadcast: false };
+        const verified = await walletIdentityService.destination(actor, "solana:devnet", client);
+        if (requested && requested !== verified) throw new AppError("The requested wallet does not match this verified session.",403,"WALLET_DESTINATION_MISMATCH");
+        requested = verified;
         if (!e.quote_price_usd || !e.quote_timestamp || !e.reward_lamports)
           throw new AppError("Locked quote is incomplete.", 409, "SURGE_PAYOUT_QUOTE_INCOMPLETE");
       }
@@ -189,7 +199,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         throw new AppError("Payout is restricted to Solana devnet.", 503, "SURGE_SOLANA_CLUSTER_NOT_DEVNET");
       if (e.status === "quoted") {
         const payer = runtime.payer(),
-          recipient = new PublicKey(requested),
+          recipient = new PublicKey(requested!),
           amount = lockedRewardLamports(e.reward_lamports);
         const latest = await rpc.getLatestBlockhash("confirmed");
         const bootstrap = (await rpc.getAccountInfo(recipient, "confirmed"))
@@ -233,7 +243,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         const reserved = await queries.reservePayoutIfQuoted(
           {
             entitlementId: id,
-            walletAddress: requested,
+            walletAddress: requested!,
             transactionSignature: signature,
             metadata: {
               payout_attempt_id: randomUUID(),
@@ -264,6 +274,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
       const prior = await reconcile(client, e, rpc, actor);
       e = prior.e;
       if (prior.final) return { entitlement: e, reused: true, broadcast: false };
+      if (queryOnly) return {entitlement:e,reused:true,broadcast:false};
       // A discovered historical effect may finalize even after revocation; no new effect is authorized.
       try {
         await assertSurgePayable(id, actor.id, client);
@@ -273,9 +284,13 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         });
         throw error;
       }
-      if (queryOnly || prior.terminal || e.metadata.payout_broadcast_state !== "reserved")
+      if (prior.terminal || e.metadata.payout_broadcast_state !== "reserved")
         return { entitlement: e, reused: true, broadcast: false };
-      await runtime.authorizeBroadcast(String(e.metadata.payout_payer));
+      await inspectTrust(client,id);
+      await assertSurgePayable(id,actor.id,client);
+      if (await walletIdentityService.destination(actor, "solana:devnet", client) !== e.wallet_address)
+        throw new AppError("The reserved destination is no longer authorized by this session.",403,"WALLET_DESTINATION_MISMATCH");
+      await runtime.authorizeBroadcast(String(e.metadata.payout_payer),client);
       // Persist ambiguity BEFORE sending, while the same session lock excludes revocation.
       e = await metadata(client, e, {
         payout_broadcast_state: "attempting",
@@ -323,7 +338,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
     });
   }
   return {
-    payEntitlement: (id: string, destination: string, actor: AuthenticatedUser) =>
+    payEntitlement: (id: string, destination: string | undefined, actor: AuthenticatedUser) =>
       execute(id, destination, actor, false),
     reconcileEntitlement: async (id: string, actor: AuthenticatedUser) => {
       const e = await queries.findByIdForRecipient(id, actor.id);

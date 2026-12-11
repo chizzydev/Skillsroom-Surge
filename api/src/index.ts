@@ -6,6 +6,7 @@ import { startMobilePushNotificationWorker } from "./workers/mobilePushNotificat
 import { startScheduledChatAnnouncementWorker } from "./workers/scheduledChatAnnouncementWorker.js";
 import { startInternalJobWorker } from "./workers/internalJobWorker.js";
 import { startSurgeReconciliationWorker } from "./workers/surgeReconciliationWorker.js";
+import { startNetworkWorker } from "./workers/networkWorker.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -16,4 +17,5 @@ server.listen(env.PORT, () => {
   startScheduledChatAnnouncementWorker();
   startMobilePushNotificationWorker();
   startSurgeReconciliationWorker();
+  startNetworkWorker();
 });

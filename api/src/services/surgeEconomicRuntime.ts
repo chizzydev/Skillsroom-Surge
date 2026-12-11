@@ -4,10 +4,11 @@ import { createHash } from "node:crypto";
 import { Connection, Keypair } from "@solana/web3.js";
 import { env } from "../config/env.js";
 import { dbPool } from "../config/db.js";
+import type { Queryable } from "../db/dbTypes.js";
 import { AppError } from "../utils/AppError.js";
-import { coingeckoSolSnapshot } from "./coingeckoSolSnapshot.js";
+import { marketTreasuryService } from "./network/marketTreasuryService.js";
 
-export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+export { DEVNET_GENESIS } from "./surgeSolanaNetwork.js";
 export type SurgeMarket = {
   priceUsd: string | number;
   marketTimestamp: number;
@@ -16,6 +17,7 @@ export type SurgeMarket = {
   observedAt: string;
   h24VolumeUsd?: number | null;
   totalReserveUsd?: number | null;
+  marketObservationId?: string;
 };
 export type SurgeRpc = Pick<
   Connection,
@@ -30,10 +32,10 @@ export type SurgeRpc = Pick<
 >;
 export type SurgeEconomicRuntime = {
   now: () => Date;
-  market: () => Promise<SurgeMarket>;
+  market: (db?:Queryable) => Promise<SurgeMarket>;
   chain: () => SurgeRpc;
   payer: () => Keypair;
-  authorizeBroadcast: (payerPublicKey: string) => void | Promise<void>;
+  authorizeBroadcast: (payerPublicKey: string,db?:Queryable) => void | Promise<void>;
   checkpoint: (name: string, context: { entitlementId: string; signature?: string; rawHash?: string }) => Promise<void>;
 };
 
@@ -101,6 +103,38 @@ function loadExplicitE5Payer() {
     "src/db/migrations/080_e5d_quote_observation.sql",
     "src/db/migrations/081_e5d_required_result_image.sql",
     "src/validators/resultValidator.ts",
+    "src/services/surgeSolanaNetwork.ts",
+    "src/services/ownedAuthService.ts",
+    "src/db/queries/authQueries.ts",
+    "src/services/network/walletProtocol.ts",
+    "src/services/network/walletIdentityService.ts",
+    "src/services/network/networkDb.ts",
+    "src/services/network/networkPolicy.ts",
+    "src/services/network/marketTreasuryService.ts",
+    "src/services/network/campaignService.ts",
+    "src/services/network/networkCoordinator.ts",
+    "src/services/network/eventRescueService.ts",
+    "src/services/network/trustService.ts",
+    "src/services/evidenceUploadService.ts",
+    "src/services/evidenceObjectStorageService.ts",
+    "src/db/queries/surgeQueries.ts",
+    "src/db/queries/matchRoomQueries.ts",
+    "src/db/queries/appUserQueries.ts",
+    "src/utils/logger.ts",
+    "src/db/migrations/082_network_wallet_identity.sql",
+    "src/db/migrations/083_network_wallet_revocation_fence.sql",
+    "src/db/migrations/084_network_campaigns.sql",
+    "src/db/migrations/085_network_event_trust.sql",
+    "src/db/migrations/086_network_chain_receipts.sql",
+    "src/db/migrations/087_network_obligation_guards.sql",
+    "src/db/migrations/088_network_review_controls.sql",
+    "src/db/migrations/089_network_terminal_cleanup.sql",
+    "src/db/migrations/090_network_commands_and_budget_projection.sql",
+    "src/db/migrations/091_network_event_room_checkins.sql",
+    "src/db/migrations/092_network_reservation_audit_changes.sql",
+    "src/db/migrations/093_network_projection_indexes.sql",
+    "src/db/migrations/094_network_snapshot_guards.sql",
+    "src/db/migrations/095_network_legacy_paid_admission.sql",
   ];
   if (
     receipt.result !== "PASS" ||
@@ -144,8 +178,8 @@ export const surgeEconomicRuntime: SurgeEconomicRuntime = {
   now: () => new Date(),
   chain: () => new Connection(process.env.SURGE_SOLANA_RPC_URL?.trim() || "https://api.devnet.solana.com", "confirmed"),
   payer: loadExplicitE5Payer,
-  authorizeBroadcast: async (payerPublicKey) => {
-    const identity = (await dbPool.query("SELECT current_database() name,current_setting('data_directory') root"))
+  authorizeBroadcast: async (payerPublicKey,db=dbPool) => {
+    const identity = (await db.query("SELECT current_database() name,current_setting('data_directory') root"))
       .rows[0];
     if (
       identity?.name !== "skillsroom_surge_e5_dev" ||
@@ -156,26 +190,14 @@ export const surgeEconomicRuntime: SurgeEconomicRuntime = {
       throw new AppError("Reserved signer does not match the isolated E5 signer.", 503, "SURGE_E5_RESOURCE_BOUNDARY");
   },
   checkpoint: async () => {},
-  market: async () => {
-    const key = process.env.COINGECKO_API_KEY?.trim();
-    if (!key || key.includes("replace_me"))
-      throw new AppError("CoinGecko pricing is not configured.", 503, "SURGE_COINGECKO_NOT_CONFIGURED");
-    const url =
-      "https://pro-api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd&include_last_updated_at=true&precision=full";
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        headers: { accept: "application/json", "x-cg-pro-api-key": key },
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {
-      throw new AppError("CoinGecko pricing request failed.", 502, "SURGE_COINGECKO_REQUEST_FAILED");
-    }
-    if (!response.ok)
-      throw new AppError("CoinGecko pricing is temporarily unavailable.", 502, "SURGE_COINGECKO_HTTP_ERROR");
+  market: async (db) => {
+    const observation = await marketTreasuryService.ingest(db);
     const market: SurgeMarket = {
-      ...coingeckoSolSnapshot(await response.text()),
-      observedAt: new Date().toISOString(),
+      priceUsd: observation.price_usd,
+      marketTimestamp: Math.floor(new Date(observation.market_timestamp).getTime()/1000),
+      timestampKind: 'last_updated_at', source: 'coingecko_simple_price',
+      observedAt: new Date(observation.observed_at).toISOString(),
+      marketObservationId: observation.id,
     };
     assertFreshSurgeMarket(market, new Date());
     return market;

@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from "../types/auth.js";
 import { AppError } from "../utils/AppError.js";
 import type { InitiateEvidenceUploadInput } from "../validators/evidenceUploadValidator.js";
 import { evidenceObjectStorageProvider } from "./evidenceObjectStorageService.js";
+import { dbPool } from "../config/db.js";
 
 type EvidenceType = "screenshot" | "video";
 type EvidenceContextType = "match_room" | "tournament" | "wallet";
@@ -275,6 +276,8 @@ export const evidenceUploadService = {
 
     await storageProvider.writeActiveFile(fileName, bytes, { contentType: session.mimeType, exclusive: true });
     await storageProvider.writeMetadata(fileName, metadata, { exclusive: true });
+    await dbPool.query(`INSERT INTO network_uploaded_proofs(uri,file_name,context_type,context_id,uploaded_by_user_id,sha256,mime_type,byte_size)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[buildPublicUrl(fileName),fileName,session.contextType,session.contextId,actor.id,sha256,session.mimeType,bytes.byteLength]);
     await storageProvider.deleteUpload(uploadId);
 
     return {

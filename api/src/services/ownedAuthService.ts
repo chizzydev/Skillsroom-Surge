@@ -189,9 +189,11 @@ async function nextAvailableUsername(base: string, db: Queryable) {
   return `player_${randomBytes(5).toString("hex")}`;
 }
 
-async function buildSessionResponse(
+// Internal session issuer: callers must authenticate the account before invoking.
+export async function buildSessionResponse(
   userRow: AppUserRow,
-  context: AuthAttemptContext
+  context: AuthAttemptContext,
+  db: Queryable = dbPool
 ): Promise<AuthSessionResponse> {
   if (userRow.status !== "active") {
     throw new AppError("Authenticated account is not active.", 403, "ACCOUNT_NOT_ACTIVE");
@@ -207,7 +209,7 @@ async function buildSessionResponse(
     expiresAt: refreshTokenExpiresAt,
     userAgent: context.userAgent,
     ipHash: hashIp(context.ipAddress)
-  });
+  }, db);
   const user = toAuthUser(userRow, session.id);
   const { token, expiresAt } = createAccessToken(user, session.id);
 

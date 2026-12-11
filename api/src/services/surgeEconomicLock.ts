@@ -24,12 +24,15 @@ export async function withSurgeEconomicLock<T>(
   const client = await dbPool.connect();
   let key: string | undefined;
   let held = false;
+  let walletHeld = false;
   let destroy = false;
   try {
     const before = await surgeRewardEntitlementQueries.findByIdForRecipient(id, recipient, client);
     if (!before) throw new AppError("Reward entitlement was not found.", 404, "SURGE_REWARD_ENTITLEMENT_NOT_FOUND");
     key = before.qualification_id;
     await client.query("SET lock_timeout='5s'");
+    await client.query("SELECT pg_advisory_lock(hashtextextended('network-wallet-user:' || $1::text,0))", [recipient]);
+    walletHeld = true;
     await client.query("SELECT pg_advisory_lock(hashtextextended('surge-economic:' || $1::text,0))", [key]);
     held = true;
     return await action(client);
@@ -47,6 +50,8 @@ export async function withSurgeEconomicLock<T>(
         .catch(() => {
           destroy = true;
         });
+    if (walletHeld)
+      await client.query("SELECT pg_advisory_unlock(hashtextextended('network-wallet-user:' || $1::text,0))", [recipient]).catch(() => { destroy = true; });
     await client.query("RESET lock_timeout").catch(() => {
       destroy = true;
     });

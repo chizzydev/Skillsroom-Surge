@@ -438,11 +438,13 @@ export const internalJobService = {
     for (const job of jobs) {
       try {
         await handleJob(job);
-        await internalJobQueries.markCompleted(job.id);
+        await internalJobQueries.markCompleted(job.id,{workerId,attempt:job.attempts});
       } catch (error) {
         const message = error instanceof Error ? error.message : "Internal job failed.";
         await internalJobQueries.markFailed({
           jobId: job.id,
+          workerId,
+          attempt: job.attempts,
           error: message,
           retryDelaySeconds: retryDelaySeconds(job.attempts)
         });

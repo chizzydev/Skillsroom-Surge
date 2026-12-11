@@ -16,7 +16,9 @@ import { mobilePushNotificationService } from "./mobilePushNotificationService.j
 import { realtimeEventService } from "./realtimeEventService.js";
 import { securityEventService } from "./securityEventService.js";
 import { surgeIncentiveForCompletedDispatches, surgeRewardLabel } from "./surgeEscalationPolicy.js";
-import { lockCandidateAssignment, assertCandidateUnassigned, formationStatus } from "./matchFormation.js";
+import { lockFormationAssignments, assertCandidateUnassigned, formationStatus } from "./matchFormation.js";
+import { eventRescueService } from "./network/eventRescueService.js";
+import { networkAudit } from "./network/networkDb.js";
 
 const OFFER_TTL_MS = 5 * 60_000;
 const MAX_DISPATCH_RECIPIENTS = 5;
@@ -156,6 +158,13 @@ export const surgeService = {
 
       // SURGE_E3A_ESCALATION_GUARD: never increase spend while a prior offer is still live.
       const existingDemand = await surgeQueries.findDemandByChallengeId(challenge.id, client);
+      if (existingDemand && (await client.query(
+        "SELECT 1 FROM network_shortages WHERE demand_id=$1", [existingDemand.id],
+      )).rowCount)
+        throw new AppError(
+          "The campaign worker owns dispatch and escalation for this challenge.",
+          409, "NETWORK_DISPATCH_OWNED",
+        );
       if (existingDemand?.status === "open") {
         const liveOffers = await surgeQueries.countLiveOffers(existingDemand.id, client);
         if (liveOffers > 0)
@@ -181,6 +190,11 @@ export const surgeService = {
       if (demand.status === "matched")
         throw new AppError("This challenge has already been matched.", 409, "SURGE_DEMAND_ALREADY_MATCHED");
       const incentive = surgeIncentiveForCompletedDispatches(demand.dispatch_count);
+      if (incentive.referenceUsd)
+        throw new AppError(
+          "Paid rescue requires an active funded campaign and a reserved round.",
+          409, "NETWORK_CAMPAIGN_REQUIRED",
+        );
 
       const candidates = await surgeQueries.findCompatibleReadyWindows(
         {
@@ -314,17 +328,18 @@ export const surgeService = {
     const client = await dbPool.connect();
     try {
       await client.query("BEGIN");
-      await lockCandidateAssignment(actor.id, client);
-      await upsertActor(actor, client);
-      await assertProfileReady(actor.id, client);
+      await client.query("SELECT set_config('application_name',$1,true)",[`surge-accept:${offerId}`]);
       // Challenge then room then offer/demand matches ordinary acceptance lock order.
       const reference = (
         await client.query(
-          "SELECT d.match_challenge_id FROM surge_offers o JOIN surge_demands d ON d.id=o.demand_id WHERE o.id=$1 AND o.recipient_user_id=$2",
+          "SELECT d.match_challenge_id,d.creator_user_id FROM surge_offers o JOIN surge_demands d ON d.id=o.demand_id WHERE o.id=$1 AND o.recipient_user_id=$2",
           [offerId, actor.id],
         )
       ).rows[0];
       if (!reference) throw new AppError("Surge offer was not found for this player.", 404, "SURGE_OFFER_NOT_FOUND");
+      await lockFormationAssignments([actor.id,reference.creator_user_id],client);
+      await upsertActor(actor, client);
+      await assertProfileReady(actor.id, client);
       const challenge = await challengeQueries.findByIdForUpdate(reference.match_challenge_id, client);
       if (!challenge) throw new AppError("Challenge was not found.", 404, "CHALLENGE_NOT_FOUND");
       const room = await matchRoomQueries.findByIdForUpdate(challenge.match_room_id, client);
@@ -378,10 +393,11 @@ export const surgeService = {
       if (joinedCount >= room.max_participants)
         throw new AppError("Another player already filled this match.", 409, "SURGE_ROOM_FULL");
       await assertCandidateUnassigned(actor.id, client);
+      await assertCandidateUnassigned(challenge.creator_user_id,client);
       const available = (
         await client.query(
           `SELECT rw.id FROM surge_ready_windows rw JOIN surge_demands d ON d.id=$3
-        WHERE rw.id=$1 AND rw.user_id=$2 AND rw.status='ready' AND rw.expires_at>NOW() AND rw.game_id=d.game_id
+        WHERE rw.id=$1 AND rw.user_id=$2 AND rw.status='ready' AND rw.starts_at<=NOW() AND rw.expires_at>NOW() AND rw.game_id=d.game_id
         AND (LOWER(rw.platform)=LOWER(d.platform) OR LOWER(rw.platform)='cross-play' OR LOWER(d.platform)='cross-play')
         AND (LOWER(rw.region)=LOWER(d.region) OR LOWER(rw.region)='any region' OR LOWER(d.region)='any region')
         AND (LOWER(rw.skill_level)=LOWER(d.skill_level) OR LOWER(rw.skill_level)='any' OR LOWER(d.skill_level)='any') FOR UPDATE OF rw`,
@@ -395,6 +411,7 @@ export const surgeService = {
           "SURGE_AVAILABILITY_NOT_CURRENT",
         );
 
+      await eventRescueService.acceptForRoom(room.id, actor, client);
       const participant = await matchRoomQueries.createParticipant(
         {
           matchRoomId: room.id,
@@ -424,6 +441,7 @@ export const surgeService = {
         },
         client,
       );
+      await networkAudit(client,{event:'offer.accepted',type:'surge_offer',id:offer.id,actor,from:offer.status,to:'accepted',idempotency:`offer-accepted:${offer.id}`,details:{match_room_id:room.id,demand_id:offer.demand_id}});
 
       await matchRoomQueries.createStateEvent(
         {

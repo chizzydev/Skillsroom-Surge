@@ -22,7 +22,7 @@ export function createSurgeRewardQuoteService(runtime: SurgeEconomicRuntime = su
             "SURGE_REWARD_QUOTE_NOT_AVAILABLE",
           );
         }
-        const market = await runtime.market();
+        const market = await runtime.market(client);
         assertFreshSurgeMarket(market, runtime.now());
         let price: string, lamports: number;
         try {
@@ -48,6 +48,7 @@ export function createSurgeRewardQuoteService(runtime: SurgeEconomicRuntime = su
               coingecko_coin_id: "solana",
               coingecko_observed_at: market.observedAt,
               quote_precision: "numeric_24_10_half_up_then_integer_floor",
+              ...(market.marketObservationId ? {network_market_observation_id:market.marketObservationId} : {}),
             },
           },
           client,

@@ -1,118 +1,14 @@
-import { env } from "../config/env.js";
+import { dbPool } from "../config/db.js";
 import { communityQueries } from "../db/queries/communityQueries.js";
 import type { AuthenticatedUser } from "../types/auth.js";
-import type { MobilePushDevice, MobilePushOutboxItem } from "../types/domain.js";
+import { AppError } from "../utils/AppError.js";
 import { logger } from "../utils/logger.js";
-
-const EXPO_PUSH_ENDPOINT = "https://exp.host/--/api/v2/push/send";
-const MAX_MESSAGES_PER_REQUEST = 100;
-
-type ExpoPushTicket = {
-  status: "ok" | "error";
-  id?: string;
-  message?: string;
-  details?: { error?: string };
-};
-
-type ExpoPushResponse = {
-  data?: ExpoPushTicket[];
-  errors?: Array<{ message?: string; code?: string }>;
-};
-
+import {
+  deliverMobilePush,
+  reconcileMobilePushReceipts,
+} from "./network/pushDeliveryService.js";
 let processing = false;
 let kickTimer: ReturnType<typeof setTimeout> | null = null;
-
-function chunks<T>(items: T[], size: number) {
-  const grouped: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    grouped.push(items.slice(index, index + size));
-  }
-  return grouped;
-}
-
-function notificationData(item: MobilePushOutboxItem) {
-  return {
-    notification_id: item.notification_id,
-    notification_type: item.notification_type,
-    action_url: item.action_url,
-    match_room_id: item.match_room_id,
-    metadata: item.notification_metadata ?? {},
-    source: "skillsroom"
-  };
-}
-
-function messageFor(device: MobilePushDevice, item: MobilePushOutboxItem) {
-  return {
-    to: device.push_token,
-    sound: "default",
-    title: item.title ?? "Skillsroom update",
-    body: item.body ?? "Open Skillsroom for the latest update.",
-    data: notificationData(item),
-    priority: "high",
-    channelId: "skillsroom-updates"
-  };
-}
-
-async function sendExpoMessages(messages: Array<ReturnType<typeof messageFor>>) {
-  const headers: Record<string, string> = {
-    accept: "application/json",
-    "accept-encoding": "gzip, deflate",
-    "content-type": "application/json"
-  };
-  if (env.EXPO_PUSH_ACCESS_TOKEN) headers.authorization = `Bearer ${env.EXPO_PUSH_ACCESS_TOKEN}`;
-
-  const response = await fetch(EXPO_PUSH_ENDPOINT, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(messages)
-  });
-
-  if (!response.ok) {
-    throw new Error(`Expo push request failed with HTTP ${response.status}.`);
-  }
-
-  return response.json() as Promise<ExpoPushResponse>;
-}
-
-async function deliverOutboxItem(item: MobilePushOutboxItem) {
-  const devices = await communityQueries.listMobilePushDevicesForUser(item.user_id);
-  if (!devices.length) {
-    await communityQueries.markMobilePushOutboxCancelled(item.id, "No active mobile push device is registered.");
-    return;
-  }
-
-  let deliveredCount = 0;
-  const messages = devices.map((device) => messageFor(device, item));
-
-  for (const group of chunks(messages, MAX_MESSAGES_PER_REQUEST)) {
-    const response = await sendExpoMessages(group);
-    if (response.errors?.length) {
-      logger.warn({ errors: response.errors, outboxId: item.id }, "Expo push returned request-level errors.");
-    }
-
-    const tickets = response.data ?? [];
-    await Promise.all(tickets.map(async (ticket, index) => {
-      const token = group[index]?.to;
-      if (ticket.status === "ok") {
-        deliveredCount += 1;
-        return;
-      }
-
-      if (token && ticket.details?.error === "DeviceNotRegistered") {
-        await communityQueries.disableMobilePushToken(token);
-      }
-      logger.warn({ error: ticket.details?.error, message: ticket.message, outboxId: item.id }, "Expo push ticket failed.");
-    }));
-  }
-
-  if (deliveredCount > 0) {
-    await communityQueries.markMobilePushOutboxDelivered(item.id);
-    return;
-  }
-
-  await communityQueries.markMobilePushOutboxFailed(item.id, "Expo did not accept any registered device token.", item.attempt_count);
-}
-
 export const mobilePushNotificationService = {
   registerDevice: async (
     actor: AuthenticatedUser,
@@ -123,37 +19,87 @@ export const mobilePushNotificationService = {
       installationId?: string | null;
       appVersion?: string | null;
       enabled?: boolean;
-    }
+    },
   ) => {
-    const device = await communityQueries.upsertMobilePushDevice(actor.id, {
-      ...input,
-      metadata: { registered_by: "mobile_app" }
-    });
-    mobilePushNotificationService.kick();
-    return { device };
+    if (
+      !/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/.test(
+        input.pushToken,
+      )
+    )
+      throw new AppError(
+        "Invalid Expo device token.",
+        400,
+        "PUSH_TOKEN_INVALID",
+      );
+    const db = await dbPool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('mobile-push-registration',0))",
+      );
+      // Middleware may have authenticated this request before it waited for the device lock.
+      if (actor.sessionId) {
+        const live = await db.query(
+          "SELECT 1 FROM auth_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.status='active' FOR SHARE OF s,u",
+          [actor.sessionId, actor.id],
+        );
+        if (!live.rowCount)
+          throw new AppError(
+            "This session has ended. Sign in before registering this phone.",
+            403,
+            "PUSH_SESSION_ENDED",
+          );
+      } else if (actor.provider === "skill-rooms") {
+        throw new AppError(
+          "An active session is required.",
+          403,
+          "PUSH_SESSION_REQUIRED",
+        );
+      }
+      if (input.installationId)
+        await db.query(
+          "UPDATE mobile_push_devices SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp() WHERE provider='expo' AND installation_id=$1 AND push_token<>$2 AND enabled",
+          [input.installationId, input.pushToken],
+        );
+      const device = await communityQueries.upsertMobilePushDevice(
+        actor.id,
+        { ...input, metadata: { registered_by: "mobile_app" } },
+        db,
+      );
+      await db.query("COMMIT");
+      mobilePushNotificationService.kick();
+      return { device };
+    } catch (e) {
+      await db.query("ROLLBACK");
+      throw e;
+    } finally {
+      db.release();
+    }
   },
-
-  unregisterDevice: async (actor: AuthenticatedUser, pushToken: string) => {
-    const device = await communityQueries.disableMobilePushDevice(actor.id, pushToken);
-    return { device };
-  },
-
+  unregisterDevice: async (actor: AuthenticatedUser, pushToken: string) => ({
+    device: await communityQueries.disableMobilePushDevice(actor.id, pushToken),
+  }),
   processPending: async (limit = 50) => {
     if (processing) return { processed: 0 };
     processing = true;
     let processed = 0;
-
     try {
+      await reconcileMobilePushReceipts();
       const items = await communityQueries.listDueMobilePushOutbox(limit);
       for (const item of items) {
         try {
-          await deliverOutboxItem(item);
+          await deliverMobilePush(item);
         } catch (error) {
-          const message = error instanceof Error ? error.message : "Mobile push delivery failed.";
-          await communityQueries.markMobilePushOutboxFailed(item.id, message, item.attempt_count);
-          logger.warn({ err: error, outboxId: item.id }, "Mobile push outbox delivery failed.");
+          await dbPool.query(
+            "UPDATE mobile_push_outbox SET status='failed',next_attempt_at=clock_timestamp()+INTERVAL '1 minute',lease_until=NULL,last_error='Delivery worker failed before a durable outcome',updated_at=clock_timestamp() WHERE id=$1 AND lease_id=$2::uuid",
+            [item.id, item.lease_id],
+          );
+          logger.warn(
+            { err: error, outboxId: item.id },
+            "Mobile push worker failed; durable per-device outcomes are preserved.",
+          );
         } finally {
-          processed += 1;
+          processed++;
         }
       }
       return { processed };
@@ -161,16 +107,16 @@ export const mobilePushNotificationService = {
       processing = false;
     }
   },
-
   kick: () => {
     if (kickTimer) return;
-
     kickTimer = setTimeout(() => {
       kickTimer = null;
-      void mobilePushNotificationService.processPending().catch((error) => {
-        logger.warn({ err: error }, "Mobile push outbox processing failed.");
-      });
+      void mobilePushNotificationService
+        .processPending()
+        .catch((error) =>
+          logger.warn({ err: error }, "Mobile push worker failed."),
+        );
     }, 1500);
     kickTimer.unref?.();
-  }
+  },
 };

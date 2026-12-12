@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Image, Text, View, StyleSheet } from 'react-native'
+import { Image, Text, View, StyleSheet, NativeModules, Platform } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import * as DocumentPicker from 'expo-document-picker'
 import * as FileSystem from 'expo-file-system/legacy'
@@ -9,6 +9,8 @@ import { AppButton } from '../../../components/ui/AppButton'
 import { FormNotice } from '../../../components/ui/FormNotice'
 import { colors, spacing } from '../../../constants/theme'
 import { useAuthStore } from '../../../store/auth-store'
+import { EvidenceImage } from './EvidenceImage'
+import { beginEvidenceDraft, clearEvidenceDraft, saveEvidenceDraftImage } from '../evidence-draft'
 
 type Picked = { uri: string; name?: string; mime: EvidenceMimeType; size: number }
 export function EvidenceUploadField({
@@ -16,17 +18,23 @@ export function EvidenceUploadField({
   disabled,
   onUploaded,
   onBusyChange,
+  draftFields,
+  uploadedEvidence,
 }: {
   roomId: string
   disabled?: boolean
   onUploaded: (e: UploadedEvidence | null) => void
   onBusyChange: (busy: boolean) => void
+  draftFields?: { score: string; link: string }
+  uploadedEvidence?: UploadedEvidence | null
 }) {
   const [picked, setPicked] = useState<Picked | null>(null),
     [uploaded, setUploaded] = useState(false),
     [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false)
   const generation = useRef(0),
+    activeDraft = useRef<string | undefined>(undefined),
+    selecting = useRef(false),
     userId = useAuthStore((s) => s.user?.id)
   useEffect(
     () => () => {
@@ -34,7 +42,9 @@ export function EvidenceUploadField({
     },
     [roomId, userId],
   )
-  async function upload(file: Picked) {
+  async function upload(file: Picked, draftId = activeDraft.current) {
+    const owner = userId
+    if (!owner || useAuthStore.getState().user?.id !== owner) return
     const operation = ++generation.current
     setPicked(file)
     setUploaded(false)
@@ -51,7 +61,9 @@ export function EvidenceUploadField({
         original_name: file.name,
         byte_size: file.size,
       })
-      if (generation.current === operation) {
+      if (generation.current === operation && useAuthStore.getState().user?.id === owner) {
+        if (draftId) await saveEvidenceDraftImage(draftId, evidence, () => useAuthStore.getState().user?.id === owner)
+        if (generation.current !== operation || useAuthStore.getState().user?.id !== owner) return
         setUploaded(true)
         onUploaded(evidence)
       }
@@ -65,8 +77,32 @@ export function EvidenceUploadField({
     }
   }
   async function select(source: 'photos' | 'files') {
+    if (busy || disabled || selecting.current) return
     setError(null)
+    const owner = userId,
+      started = generation.current
+    if (!owner) return
+    selecting.current = true
+    let protectedSession = false,
+      draftId: string | undefined
+    setBusy(true)
+    onBusyChange(true)
     try {
+      const draft = await beginEvidenceDraft(owner, roomId, draftFields?.score ?? '', draftFields?.link ?? '')
+      draftId = draft.id
+      activeDraft.current = draft.id
+      const cancelSelection = async () => {
+        if (uploadedEvidence)
+          await saveEvidenceDraftImage(draft.id, uploadedEvidence, () => useAuthStore.getState().user?.id === owner)
+        else await clearEvidenceDraft(draft.id)
+      }
+      if (useAuthStore.getState().user?.id !== owner || started !== generation.current) return
+      if (Platform.OS === 'android') {
+        if (!NativeModules.SurgeWalletSession?.beginEvidence)
+          throw Error('Update Skillsroom before choosing result evidence.')
+        await NativeModules.SurgeWalletSession.beginEvidence(roomId)
+        protectedSession = true
+      }
       let uri: string, name: string | undefined, mime: string | undefined, size: number | undefined
       if (source === 'photos') {
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -74,7 +110,10 @@ export function EvidenceUploadField({
           allowsMultipleSelection: false,
           quality: 1,
         })
-        if (result.canceled) return
+        if (result.canceled) {
+          await cancelSelection()
+          return
+        }
         const asset = result.assets[0]
         if (!asset) return
         uri = asset.uri
@@ -87,7 +126,10 @@ export function EvidenceUploadField({
           copyToCacheDirectory: true,
           multiple: false,
         })
-        if (result.canceled) return
+        if (result.canceled) {
+          await cancelSelection()
+          return
+        }
         const asset = result.assets[0]
         if (!asset) return
         uri = asset.uri
@@ -95,6 +137,7 @@ export function EvidenceUploadField({
         mime = asset.mimeType
         size = asset.size
       }
+      if (useAuthStore.getState().user?.id !== owner || started !== generation.current) return
       mime = mime === 'image/jpg' ? 'image/jpeg' : mime
       if (!mime) {
         const ext = (name ?? uri).split('.').pop()?.toLowerCase()
@@ -114,9 +157,17 @@ export function EvidenceUploadField({
         size = info.exists ? info.size : undefined
       }
       if (!size || size > 8 * 1024 * 1024) throw new Error('Choose an image smaller than 8 MB.')
-      await upload({ uri, name, mime: mime as EvidenceMimeType, size })
+      await upload({ uri, name, mime: mime as EvidenceMimeType, size }, draftId)
     } catch (e) {
-      setError(plainApiError(e, 'Could not open the image picker.'))
+      if (useAuthStore.getState().user?.id === owner && started === generation.current)
+        setError(plainApiError(e, 'Could not open the image picker.'))
+    } finally {
+      selecting.current = false
+      if (protectedSession) await NativeModules.SurgeWalletSession.end().catch(() => {})
+      if (started === generation.current && useAuthStore.getState().user?.id === owner) {
+        setBusy(false)
+        onBusyChange(false)
+      }
     }
   }
   return (
@@ -147,10 +198,12 @@ export function EvidenceUploadField({
           style={styles.preview}
           resizeMode="contain"
         />
+      ) : uploadedEvidence ? (
+        <EvidenceImage uri={uploadedEvidence.url} />
       ) : null}
       {busy ? (
         <Text style={styles.copy}>Uploading image…</Text>
-      ) : uploaded ? (
+      ) : uploaded || uploadedEvidence ? (
         <Text style={styles.success}>Image uploaded and ready to submit.</Text>
       ) : null}
       {error ? (

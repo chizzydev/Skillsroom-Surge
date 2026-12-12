@@ -7,8 +7,11 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { ok } from "../utils/apiResponse.js";
 import { buildRequestContext } from "../utils/requestMeta.js";
 import { walletIdentityService } from "../services/network/walletIdentityService.js";
+import { seekerService } from "../services/network/seekerService.js";
 
 export const networkIdentityRouter = Router();
+networkIdentityRouter.get('/seeker',requireAuth,asyncHandler(async(req,res)=>{res.json(ok(await seekerService.status(req.authUser!)))}));
+networkIdentityRouter.post('/seeker',requireAuth,sensitiveMutationLimiter,validateRequest({body:z.object({}).strict()}),asyncHandler(async(req,res)=>{res.json(ok(await seekerService.verify(req.authUser!)))}));
 networkIdentityRouter.get(
   "/authorization",
   requireAuth,

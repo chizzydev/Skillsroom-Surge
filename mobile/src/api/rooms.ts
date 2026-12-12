@@ -161,6 +161,10 @@ export async function startMatchPlay(roomId: string) {
   return data.room;
 }
 
+export async function checkInTournamentMatch(roomId: string) {
+  return apiRequest(`/match-rooms/${roomId}/tournament-check-in`, { method: "POST", body: {} });
+}
+
 export async function getRoomResults(roomId: string) {
   return apiRequest<RoomResultOverview>(`/match-rooms/${roomId}/results`);
 }

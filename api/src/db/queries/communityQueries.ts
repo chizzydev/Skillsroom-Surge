@@ -295,7 +295,7 @@ export const communityQueries = {
       `WITH due AS (
          SELECT id
          FROM mobile_push_outbox
-         WHERE status IN ('queued', 'failed')
+         WHERE (status IN ('queued', 'failed') OR (status='sending' AND lease_until<NOW()))
            AND next_attempt_at <= NOW()
            AND attempt_count < 5
          ORDER BY created_at ASC
@@ -305,6 +305,8 @@ export const communityQueries = {
        claimed AS (
          UPDATE mobile_push_outbox outbox
          SET status = 'sending',
+             lease_id = gen_random_uuid(),
+             lease_until = NOW()+INTERVAL '2 minutes',
              attempt_count = outbox.attempt_count + 1,
              last_attempt_at = NOW(),
              updated_at = NOW()

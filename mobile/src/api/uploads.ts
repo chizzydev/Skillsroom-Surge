@@ -1,7 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy'
 import { env } from '../config/env'
 import { getStoredTokens } from './session'
-import { apiRequest, ApiError, refreshAccessToken } from './client'
+import { apiRequest, ApiError, refreshAccessToken, sameSession } from './client'
 
 export type EvidenceUploadContextType = 'match_room' | 'tournament' | 'wallet'
 export type EvidenceMimeType =
@@ -62,8 +62,16 @@ export async function uploadEvidenceFile(input: {
   original_name?: string
   byte_size?: number
 }) {
+  const initialToken = (await getStoredTokens()).accessToken
+  if (!initialToken) throw new ApiError('Sign in again before uploading evidence.', 401, 'AUTH_REQUIRED')
+  const checkOwner = (token: string | null) => {
+    if (!token || (token !== initialToken && !sameSession(token, initialToken)))
+      throw new ApiError('Your account changed while this upload was pending.', 409, 'AUTH_ACCOUNT_CHANGED')
+    return token
+  }
   const initiated = await apiRequest<InitiateUploadResponse>('/evidence/uploads', {
     method: 'POST',
+    expectedAccessToken: initialToken,
     body: {
       context_type: input.context_type,
       context_id: input.context_id,
@@ -74,7 +82,7 @@ export async function uploadEvidenceFile(input: {
   })
 
   const { accessToken } = await getStoredTokens()
-  if (!accessToken) throw new ApiError('Sign in again before uploading evidence.', 401, 'AUTH_REQUIRED')
+  checkOwner(accessToken)
 
   const send = (token: string) =>
     FileSystem.uploadAsync(absoluteApiUrl(initiated.upload.upload_url), input.uri, {
@@ -87,10 +95,11 @@ export async function uploadEvidenceFile(input: {
         'X-Skillsroom-Client': 'mobile',
       },
     })
-  let uploadResult = await send(accessToken)
+  let uploadResult = await send(checkOwner(accessToken))
   if (uploadResult.status === 401) {
+    checkOwner((await getStoredTokens()).accessToken)
     const refreshed = await refreshAccessToken()
-    if (refreshed) uploadResult = await send(refreshed)
+    if (refreshed) uploadResult = await send(checkOwner(refreshed))
   }
 
   if (uploadResult.status < 200 || uploadResult.status >= 300) {
@@ -99,6 +108,7 @@ export async function uploadEvidenceFile(input: {
 
   const completed = await apiRequest<CompleteUploadResponse>(`/evidence/uploads/${initiated.upload.id}/complete`, {
     method: 'POST',
+    expectedAccessToken: initialToken,
     body: {},
   })
 

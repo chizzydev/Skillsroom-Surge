@@ -24,6 +24,7 @@ import { controlledRuntime } from "../e5d/runtime.js";
 import { createSurgeRewardQuoteService } from "../surgeRewardQuoteService.js";
 import { createSurgeRewardPayoutService } from "../surgeRewardPayoutService.js";
 import { DEVNET_GENESIS } from "../surgeSolanaNetwork.js";
+import { projectionService } from "./projectionService.js";
 async function fixture() {
   const f = await economicFixture();
   await dbPool.query("UPDATE surge_offers SET status='expired' WHERE id=$1", [
@@ -124,6 +125,14 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)(
     beforeAll(assertE5dDatabase);
     afterAll(async () => {
       await dbPool.end();
+    });
+    it("revalidates event vacancy state before Radar drill-down even while the campaign and replacement room remain open",async()=>{
+      const f=await fixture();await matchRoomService.checkInTournamentMatch(f.room.id,f.a);
+      const v=await service.open(f.match.id,f.c.id,f.reviewer);
+      expect((await projectionService.shortage(v.shortage_id,f.substitute)).event.version).toBe(v.version);
+      await dbPool.query("UPDATE network_event_vacancies SET status='expired',version=version+1 WHERE id=$1",[v.id]);
+      await expect(projectionService.shortage(v.shortage_id,f.substitute)).rejects.toMatchObject({code:'NETWORK_SHORTAGE_NOT_AVAILABLE'});
+      expect((await projectionService.radar()).cohorts.some(c=>c.target.endsWith(v.shortage_id))).toBe(false);
     });
     it("preserves the original room, fills the same bracket entry, and uses real tournament check-in/readiness", async () => {
       const f = await fixture();

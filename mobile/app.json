@@ -13,7 +13,10 @@
       "package": "com.skillsroom.surge",
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
-      "usesCleartextTraffic": false
+      "usesCleartextTraffic": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "experiments": {
       "reactCompiler": true,
@@ -45,7 +48,22 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Skillsroom Surge to scan rescue codes.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "skillsroom-updates",
+          "color": "#22c7e8"
+        }
+      ]
     ],
     "scheme": "skillsroom-surge",
     "slug": "skillsroom-surge",
@@ -53,6 +71,17 @@
     "web": {
       "favicon": "./assets/images/favicon.png",
       "output": "static"
+    },
+    "owner": "chizzy250",
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "fa96bbb1-ade2-4ea7-9f54-1c7ebfd2ab81"
+      }
     }
   }
 }

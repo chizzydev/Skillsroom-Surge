@@ -52,6 +52,10 @@ yarn-error.*
 .DS_Store
 Thumbs.db
 # Deliberately do not ignore native source or SQL migrations.
+mobile/.local/
+api/.local/
+**/google-services.json
+**/google-services.*.json
 /infra/postgres-e5*/data/
 /evidence/e5a/db-backups/*.dump
 /evidence/e5a/db-backups/*.backup

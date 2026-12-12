@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { transact, useMobileWallet } from '@wallet-ui/react-native-kit'
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { ArrowLeft, Banknote, Clock3, Radio, RefreshCw, ShieldCheck, Swords, Zap } from 'lucide-react-native'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { plainApiError } from '../../../api/errors'
 import { createMatchChallenge, getGames, listMatchChallenges } from '../../../api/rooms'
 import {
@@ -31,6 +31,10 @@ import type { MatchRoom } from '../../../types/api'
 import { useAppCluster } from '../../cluster/data-access/cluster-provider'
 import { runWalletOperation } from '../wallet-operation'
 import { verifySelectedWallet, disconnectVerifiedWallet } from '../verified-wallet'
+import { MarketCard } from '../../network/network-ui'
+import { rescueHaptic } from '../../network/urgency'
+import { remaining, useClock } from '../../network/use-live-network'
+import { loadNetworkStatus } from '../../../api/network'
 
 type Skill = 'beginner' | 'casual' | 'competitive' | 'expert' | 'any'
 type Notice = { tone: 'error' | 'success' | 'info'; message: string } | null
@@ -69,7 +73,7 @@ function qualificationCopy(status: string, source: string) {
       ? 'Opponent agreement cleared the activity. Paid offers can now create one reward entitlement.'
       : 'Adjudication cleared the activity. Paid offers can now create one reward entitlement.'
   if (status === 'blocked')
-    return 'A dispute is open. Surge cannot release a reward until adjudication clears the activity.'
+    return 'A dispute or eligibility check needs review. No new reward can be released until the activity is cleared.'
   if (status === 'revoked') return 'The activity did not clear the result process. No Surge reward can be released.'
   return 'A result claim with evidence exists. Surge is waiting for agreement or adjudication.'
 }
@@ -80,21 +84,29 @@ function rewardUsd(value?: string | number | null) {
 function incentiveLabel(tier: string, value?: string | number | null) {
   const reward = rewardUsd(value)
   if (!reward) return 'NO INCENTIVE NEEDED'
-  if (tier === 'match_boost') return `MATCH BOOST +${reward}`
-  if (tier === 'final_call') return `FINAL CALL +${reward}`
-  return `SURGE +${reward}`
+  if (tier === 'match_boost') return `MATCH BOOST +$${reward}`
+  if (tier === 'final_call') return `FINAL CALL +$${reward}`
+  return `SURGE +$${reward}`
 }
 function quoteSol(lamports?: string | null) {
   const n = Number(lamports)
   return Number.isFinite(n) && n > 0 ? (n / 1_000_000_000).toFixed(9) : null
 }
 function nextDispatchCopy(count: number) {
-  const next = count <= 0 ? null : count === 1 ? 0.5 : count === 2 ? 1 : 2
-  return next ? `Next unresolved round: +$${next.toFixed(2)}` : 'First round: no incentive'
+  return count > 0 ? 'Funded campaigns manage further rescue attempts' : 'First search: no incentive'
 }
 
 export function SurgeScreen() {
-  const params = useLocalSearchParams<{ offer?: string; walletInterrupted?: string }>()
+  const params = useLocalSearchParams<{
+    offer?: string
+    walletInterrupted?: string
+    game?: string
+    platform?: string
+    region?: string
+    skill?: string
+  }>()
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null)
+  const [showAvailabilityOptions, setShowAvailabilityOptions] = useState(false)
   const qc = useQueryClient()
   const wallet = useMobileWallet()
   const { setCluster } = useAppCluster()
@@ -104,8 +116,9 @@ export function SurgeScreen() {
   useFocusEffect(
     useCallback(() => {
       setFocused(true)
+      if (params.offer) scrollRef.current?.scrollTo({ y: 0, animated: false })
       return () => setFocused(false)
-    }, []),
+    }, [params.offer]),
   )
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => setAppActive(state === 'active'))
@@ -116,18 +129,35 @@ export function SurgeScreen() {
   const [walletBusy, setWalletBusy] = useState(false)
   const [matchedRoom, setMatchedRoom] = useState<MatchRoom | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
-  const [selectedGameSlug, setGameSlug] = useState('')
-  const [platform, setPlatform] = useState('Mobile')
-  const [region, setRegion] = useState('Nigeria')
-  const [skillLevel, setSkillLevel] = useState<Skill>('competitive')
+  const context = [params.game, params.platform, params.region, params.skill].join('|')
+  const [selection, setSelection] = useState<{
+    context: string
+    game: string
+    platform: string
+    region: string
+    skill: Skill
+  } | null>(null)
+  const selected =
+    selection?.context === context
+      ? selection
+      : {
+          context,
+          game: params.game ?? '',
+          platform: platforms.includes(params.platform ?? '') ? params.platform! : 'Mobile',
+          region: regions.includes(params.region ?? '') ? params.region! : 'Nigeria',
+          skill: skills.some((s) => s.value === params.skill) ? (params.skill as Skill) : ('competitive' as Skill),
+        }
+  const selectedGameSlug = selected.game,
+    platform = selected.platform,
+    region = selected.region,
+    skillLevel = selected.skill
+  const setGameSlug = (game: string) => setSelection({ ...selected, game })
+  const setPlatform = (platform: string) => setSelection({ ...selected, platform })
+  const setRegion = (region: string) => setSelection({ ...selected, region })
+  const setSkillLevel = (skill: Skill) => setSelection({ ...selected, skill })
   const [durationMinutes, setDurationMinutes] = useState(30)
   const [selectedRulesetSlug, setRulesetSlug] = useState('')
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!enabled) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [enabled])
+  const now = useClock()
 
   const surgeQuery = useQuery({
     queryKey: ['surge', userId],
@@ -136,13 +166,21 @@ export function SurgeScreen() {
     refetchInterval: enabled ? 4000 : false,
   })
   const gamesQuery = useQuery({ queryKey: ['games'], queryFn: getGames, enabled })
+  const networkStatus = useQuery({
+    queryKey: ['network', 'status', userId, ''],
+    queryFn: loadNetworkStatus,
+    enabled,
+    refetchInterval: 15000,
+  })
   const challengesQuery = useQuery({
     queryKey: ['challenges', 'mine', 'surge', userId],
     queryFn: () => listMatchChallenges({ scope: 'mine', limit: 20 }),
     enabled,
     refetchInterval: enabled ? 6000 : false,
   })
-  const gameSlug = selectedGameSlug || gamesQuery.data?.games[0]?.slug || ''
+  const gameSlug = gamesQuery.data?.games.some((g) => g.slug === selectedGameSlug)
+    ? selectedGameSlug
+    : gamesQuery.data?.games[0]?.slug || ''
   const rulesets = useMemo(() => surgeRulesets(gamesQuery.data, gameSlug), [gamesQuery.data, gameSlug])
   const rulesetSlug = rulesets.some((rule) => rule.slug === selectedRulesetSlug)
     ? selectedRulesetSlug
@@ -151,7 +189,15 @@ export function SurgeScreen() {
     if (!params.offer || !enabled) return
     void viewSurgeOffer(params.offer)
       .then(() => qc.invalidateQueries({ queryKey: ['surge'] }))
-      .catch(() => undefined)
+      .catch((error) =>
+        setNotice({
+          tone: 'error',
+          message: plainApiError(
+            error,
+            'This exact offer is expired or unavailable. Open Radar for current opportunities.',
+          ),
+        }),
+      )
   }, [params.offer, qc, enabled])
 
   async function connectWallet() {
@@ -244,8 +290,12 @@ export function SurgeScreen() {
     onSuccess: async (result) => {
       setNotice({ tone: 'success', message: `Ready Now is active until ${timeLabel(result.ready_window.expires_at)}.` })
       await qc.invalidateQueries({ queryKey: ['surge'] })
+      scrollRef.current?.scrollTo({ y: 0, animated: false })
     },
-    onError: (error) => setNotice({ tone: 'error', message: plainApiError(error, 'Could not start Ready Now.') }),
+    onError: (error) => {
+      setNotice({ tone: 'error', message: plainApiError(error, 'Could not start Ready Now.') })
+      scrollRef.current?.scrollTo({ y: 0, animated: false })
+    },
   })
   const cancelMutation = useMutation({
     mutationFn: cancelReadyNow,
@@ -337,10 +387,11 @@ export function SurgeScreen() {
   const acceptMutation = useMutation({
     mutationFn: acceptSurgeOffer,
     onSuccess: async (result) => {
+      void rescueHaptic('accepted')
       setNotice({
         tone: 'success',
         message: result.offer.incentive_reference_usd
-          ? `Opponent found. ${rewardUsd(result.offer.incentive_reference_usd)} stays locked until participation qualifies.`
+          ? `Opponent found. $${rewardUsd(result.offer.incentive_reference_usd)} reference reward is reserved until participation qualifies.`
           : 'Opponent found. The zero-entry match is formed and ready for both players.',
       })
       await Promise.all([
@@ -350,12 +401,15 @@ export function SurgeScreen() {
         qc.invalidateQueries({ queryKey: ['challenges'] }),
       ])
       setMatchedRoom(result.room)
+      scrollRef.current?.scrollTo({ y: 0, animated: false })
     },
     onError: (error) => setNotice({ tone: 'error', message: plainApiError(error, 'Could not accept this offer.') }),
   })
 
   const currentReady = surgeQuery.data?.ready_window ?? null
-  const offers = surgeQuery.data?.offers ?? []
+  const offers = [...(surgeQuery.data?.offers ?? [])].sort(
+    (a, b) => Number(b.id === params.offer) - Number(a.id === params.offer),
+  )
   const demands = surgeQuery.data?.demands ?? []
   const qualifications = surgeQuery.data?.qualifications ?? []
   const rewardEntitlements = surgeQuery.data?.reward_entitlements ?? []
@@ -365,7 +419,7 @@ export function SurgeScreen() {
   )
 
   return (
-    <AppScreen>
+    <AppScreen scrollRef={scrollRef}>
       <SurfaceCard dark style={styles.hero}>
         <View style={styles.heroTop}>
           <Pressable
@@ -390,28 +444,23 @@ export function SurgeScreen() {
             <RefreshCw color={colors.white} size={19} strokeWidth={2.5} />
           </Pressable>
         </View>
-        <Text style={styles.heroTitle}>Find the missing player. Pay after they play.</Text>
+        <Text style={styles.heroTitle}>Make the match.</Text>
         <Text style={styles.heroCopy}>
-          Surge finds compatible players for real shortages, then waits for result proof and resolution before any
-          reward can unlock.
+          Find compatible games. Rewards unlock after result proof and agreement or review.
         </Text>
       </SurfaceCard>
 
       {notice ? <FormNotice tone={notice.tone} message={notice.message} /> : null}
-      <AppButton
-        variant="secondary"
-        disabled={walletBusy || payoutMutation.isPending}
-        onPress={() => void useAuthStore.getState().signOut()}
-      >
-        Sign out
-      </AppButton>
       {params.walletInterrupted === '1' && !notice ? (
         <FormNotice
           tone="info"
           message="The previous wallet handoff was interrupted. Your Skillsroom session is restored. Check the selected account and reconnect if needed."
         />
       ) : null}
-      {matchedRoom ? (
+      {matchedRoom &&
+      !(surgeQuery.data?.assignments ?? []).some(
+        (r) => r.id === matchedRoom.id && ['completed', 'cancelled', 'expired', 'settled', 'closed'].includes(r.status),
+      ) ? (
         <SurfaceCard>
           <Text style={styles.title}>Opponent found</Text>
           <Text selectable style={styles.offerTitle}>
@@ -423,20 +472,22 @@ export function SurgeScreen() {
           </Text>
         </SurfaceCard>
       ) : null}
-      {(surgeQuery.data?.assignments ?? []).map((room) => (
-        <SurfaceCard key={room.id}>
-          <Text style={styles.title}>{room.title || 'Your Surge match'}</Text>
-          <Text style={styles.copy}>
-            Room {room.room_code} · {room.status}
-          </Text>
-          <AppButton
-            variant="secondary"
-            onPress={() => router.push({ pathname: '/(app)/match-results', params: { room: room.id } })}
-          >
-            Result &amp; evidence
-          </AppButton>
-        </SurfaceCard>
-      ))}
+      {(surgeQuery.data?.assignments ?? [])
+        .filter((room) => !['completed', 'cancelled', 'expired', 'settled', 'closed'].includes(room.status))
+        .map((room) => (
+          <SurfaceCard key={room.id}>
+            <Text style={styles.title}>{room.title || 'Your Surge match'}</Text>
+            <Text style={styles.copy}>
+              Room {room.room_code} · {room.status}
+            </Text>
+            <AppButton
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/(app)/match-results', params: { room: room.id } })}
+            >
+              Result &amp; evidence
+            </AppButton>
+          </SurfaceCard>
+        ))}
       {demands
         .filter((demand) => demand.status === 'matched')
         .map((demand) => (
@@ -452,14 +503,82 @@ export function SurgeScreen() {
           </SurfaceCard>
         ))}
 
+      {(offers.length > 0 || surgeQuery.isLoading || surgeQuery.isError) && (
+        <SurfaceCard>
+          <View style={styles.sectionTitleRow}>
+            <Zap color={colors.amber} size={22} />
+            <View style={styles.flex}>
+              <Text style={styles.title}>Incoming matches</Text>
+              <Text style={styles.copy}>Offers match your availability. A reward still needs a valid result.</Text>
+            </View>
+          </View>
+          {surgeQuery.isLoading ? <Text style={styles.copy}>Checking live demand...</Text> : null}
+          {surgeQuery.isError ? (
+            <FeedbackState
+              tone="error"
+              title="Could not load Surge"
+              body="Check the API connection and retry."
+              actionLabel="Retry"
+              onAction={() => void surgeQuery.refetch()}
+            />
+          ) : null}
+          {surgeQuery.isSuccess && offers.length === 0 ? (
+            <Text style={styles.empty}>No compatible demand is targeting you right now.</Text>
+          ) : null}
+          {offers.map((o) => (
+            <View key={o.id} style={styles.offerCard}>
+              <View style={styles.readyTop}>
+                <Badge tone={Number(o.incentive_reference_usd) > 0 ? 'amber' : 'green'}>
+                  {incentiveLabel(o.incentive_tier, o.incentive_reference_usd)}
+                </Badge>
+                <Text style={styles.readyTime}>{remaining(o.expires_at, now)} left</Text>
+              </View>
+              <Text style={styles.offerTitle}>{o.title || o.game_name || 'Match available'}</Text>
+              {o.rescue_kind === 'event' && <Badge tone="amber">EVENT REPLACEMENT</Badge>}
+              <Text style={styles.copy}>
+                {playerName(o)} · {o.platform} · {o.region} · {o.skill_level}
+              </Text>
+              <View style={styles.actions}>
+                <AppButton
+                  style={styles.flex}
+                  loading={acceptMutation.isPending}
+                  disabled={surgeQuery.isError || rejectMutation.isPending || new Date(o.expires_at).getTime() <= now}
+                  onPress={() => acceptMutation.mutate(o.id)}
+                >
+                  Accept
+                </AppButton>
+                <AppButton
+                  variant="secondary"
+                  style={styles.flex}
+                  loading={rejectMutation.isPending}
+                  disabled={surgeQuery.isError || acceptMutation.isPending || new Date(o.expires_at).getTime() <= now}
+                  onPress={() => rejectMutation.mutate(o.id)}
+                >
+                  Not now
+                </AppButton>
+              </View>
+              {o.campaign_name && (
+                <Text style={styles.copy}>Supported by {o.campaign_name}. First valid acceptance wins.</Text>
+              )}
+              {o.shortage_id && (
+                <AppButton
+                  variant="secondary"
+                  onPress={() => router.push({ pathname: '/(app)/opportunity', params: { id: o.shortage_id! } })}
+                >
+                  Why this rescue?
+                </AppButton>
+              )}
+            </View>
+          ))}
+        </SurfaceCard>
+      )}
+
       <SurfaceCard>
         <View style={styles.sectionTitleRow}>
           <Radio color={colors.cyan} size={22} />
           <View style={styles.flex}>
             <Text style={styles.title}>Ready Now</Text>
-            <Text style={styles.copy}>
-              Presence is not availability. This is an explicit short-lived promise to play.
-            </Text>
+            <Text style={styles.copy}>Tell players when you can play. Availability ends automatically.</Text>
           </View>
         </View>
         {gamesQuery.isError ? (
@@ -496,41 +615,64 @@ export function SurgeScreen() {
           </View>
         ) : (
           <>
-            <Text style={styles.label}>Game</Text>
-            <View style={styles.chips}>
-              {(gamesQuery.data?.games ?? []).map((g) => (
-                <Chip key={g.slug} active={gameSlug === g.slug} label={g.name} onPress={() => setGameSlug(g.slug)} />
-              ))}
-            </View>
-            <Text style={styles.label}>Platform</Text>
-            <View style={styles.chips}>
-              {platforms.map((i) => (
-                <Chip key={i} active={platform === i} label={i} onPress={() => setPlatform(i)} />
-              ))}
-            </View>
-            <Text style={styles.label}>Region</Text>
-            <View style={styles.chips}>
-              {regions.map((i) => (
-                <Chip key={i} active={region === i} label={i} onPress={() => setRegion(i)} />
-              ))}
-            </View>
-            <Text style={styles.label}>Skill</Text>
-            <View style={styles.chips}>
-              {skills.map((i) => (
-                <Chip
-                  key={i.value}
-                  active={skillLevel === i.value}
-                  label={i.label}
-                  onPress={() => setSkillLevel(i.value)}
-                />
-              ))}
-            </View>
-            <Text style={styles.label}>Window</Text>
-            <View style={styles.chips}>
-              {[15, 30, 60].map((m) => (
-                <Chip key={m} active={durationMinutes === m} label={`${m} min`} onPress={() => setDurationMinutes(m)} />
-              ))}
-            </View>
+            <Text style={styles.offerTitle}>
+              {gamesQuery.data?.games.find((g) => g.slug === gameSlug)?.name || 'Choose a game'}
+            </Text>
+            <Text style={styles.copy}>
+              {platform} · {region} · {skillLevel} · {durationMinutes} minutes
+            </Text>
+            <AppButton variant="secondary" onPress={() => setShowAvailabilityOptions(!showAvailabilityOptions)}>
+              {showAvailabilityOptions ? 'Keep these choices' : 'Change availability choices'}
+            </AppButton>
+            {showAvailabilityOptions && (
+              <>
+                <Text style={styles.label}>Game</Text>
+                <View style={styles.chips}>
+                  {(gamesQuery.data?.games ?? []).map((g) => (
+                    <Chip
+                      key={g.slug}
+                      active={gameSlug === g.slug}
+                      label={g.name}
+                      onPress={() => setGameSlug(g.slug)}
+                    />
+                  ))}
+                </View>
+                <Text style={styles.label}>Platform</Text>
+                <View style={styles.chips}>
+                  {platforms.map((i) => (
+                    <Chip key={i} active={platform === i} label={i} onPress={() => setPlatform(i)} />
+                  ))}
+                </View>
+                <Text style={styles.label}>Region</Text>
+                <View style={styles.chips}>
+                  {regions.map((i) => (
+                    <Chip key={i} active={region === i} label={i} onPress={() => setRegion(i)} />
+                  ))}
+                </View>
+                <Text style={styles.label}>Skill</Text>
+                <View style={styles.chips}>
+                  {skills.map((i) => (
+                    <Chip
+                      key={i.value}
+                      active={skillLevel === i.value}
+                      label={i.label}
+                      onPress={() => setSkillLevel(i.value)}
+                    />
+                  ))}
+                </View>
+                <Text style={styles.label}>Window</Text>
+                <View style={styles.chips}>
+                  {[15, 30, 60].map((m) => (
+                    <Chip
+                      key={m}
+                      active={durationMinutes === m}
+                      label={`${m} min`}
+                      onPress={() => setDurationMinutes(m)}
+                    />
+                  ))}
+                </View>
+              </>
+            )}
             <AppButton
               loading={readyMutation.isPending}
               disabled={!gameSlug || surgeQuery.isPending || surgeQuery.isError || gamesQuery.isError}
@@ -542,73 +684,18 @@ export function SurgeScreen() {
         )}
       </SurfaceCard>
 
-      <SurfaceCard>
-        <View style={styles.sectionTitleRow}>
-          <Zap color={colors.amber} size={22} />
-          <View style={styles.flex}>
-            <Text style={styles.title}>Incoming matches</Text>
-            <Text style={styles.copy}>
-              Surge starts unpaid. Only a completed unresolved offer round can escalate the next attempt. Accepting
-              still does not prove play.
-            </Text>
-          </View>
-        </View>
-        {surgeQuery.isLoading ? <Text style={styles.copy}>Checking live demand...</Text> : null}
-        {surgeQuery.isError ? (
-          <FeedbackState
-            tone="error"
-            title="Could not load Surge"
-            body="Check the API connection and retry."
-            actionLabel="Retry"
-            onAction={() => void surgeQuery.refetch()}
-          />
-        ) : null}
-        {surgeQuery.isSuccess && offers.length === 0 ? (
-          <Text style={styles.empty}>No compatible demand is targeting you right now.</Text>
-        ) : null}
-        {offers.map((o) => (
-          <View key={o.id} style={styles.offerCard}>
-            <View style={styles.readyTop}>
-              <Badge tone={o.incentive_reference_usd ? 'amber' : 'green'}>
-                {incentiveLabel(o.incentive_tier, o.incentive_reference_usd)}
-              </Badge>
-              <Text style={styles.readyTime}>expires {timeLabel(o.expires_at)}</Text>
-            </View>
-            <Text style={styles.offerTitle}>{o.title || o.game_name || 'Match available'}</Text>
-            <Text style={styles.copy}>
-              {playerName(o)} · {o.platform} · {o.region} · {o.skill_level}
-            </Text>
-            <View style={styles.actions}>
-              <AppButton
-                style={styles.flex}
-                loading={acceptMutation.isPending}
-                disabled={surgeQuery.isError || rejectMutation.isPending || new Date(o.expires_at).getTime() <= now}
-                onPress={() => acceptMutation.mutate(o.id)}
-              >
-                Accept
-              </AppButton>
-              <AppButton
-                variant="secondary"
-                style={styles.flex}
-                loading={rejectMutation.isPending}
-                disabled={surgeQuery.isError || acceptMutation.isPending || new Date(o.expires_at).getTime() <= now}
-                onPress={() => rejectMutation.mutate(o.id)}
-              >
-                Not now
-              </AppButton>
-            </View>
-          </View>
-        ))}
-      </SurfaceCard>
-
+      {surgeQuery.isSuccess && offers.length === 0 && (
+        <Text style={styles.empty}>No targeted offers right now. Stay ready for compatible games.</Text>
+      )}
+      <MarketCard />
       <SurfaceCard>
         <View style={styles.sectionTitleRow}>
           <Swords color={colors.cyan} size={22} />
           <View style={styles.flex}>
             <Text style={styles.title}>Your waiting challenges</Text>
             <Text style={styles.copy}>
-              Every shortage starts at $0. If a delivered round expires or is declined, the next search escalates
-              automatically: $0.50 → $1.00 → $2.00.
+              Funded campaigns handle rescue automatically, checking market freshness, coverage and past outcomes before
+              choosing an incentive. Manual discovery stays unpaid.
             </Text>
           </View>
         </View>
@@ -668,10 +755,22 @@ export function SurgeScreen() {
               ) : null}
               <AppButton
                 loading={dispatchMutation.isPending}
-                disabled={surgeQuery.isError || d?.status === 'matched' || (d?.live_offer_count ?? 0) > 0}
+                disabled={
+                  surgeQuery.isError ||
+                  Boolean(d?.shortage_id) ||
+                  (d?.dispatch_count ?? 0) > 0 ||
+                  d?.status === 'matched' ||
+                  (d?.live_offer_count ?? 0) > 0
+                }
                 onPress={() => dispatchMutation.mutate(c.id)}
               >
-                {d?.status === 'matched' ? 'Matched' : 'Find opponent now'}
+                {d?.status === 'matched'
+                  ? 'Matched'
+                  : d?.shortage_id
+                    ? 'Campaign is managing this rescue'
+                    : (d?.dispatch_count ?? 0) > 0
+                      ? 'Unpaid discovery completed'
+                      : 'Find opponent now'}
               </AppButton>
             </View>
           )
@@ -716,6 +815,10 @@ export function SurgeScreen() {
           </View>
         </View>
         <Text style={styles.label}>Solana devnet wallet</Text>
+        <Text style={styles.copy}>
+          Approve the connection, then the Skillsroom wallet-control message when your wallet opens again. Return after
+          both approvals. To switch accounts, disconnect, select the account in your wallet, then reconnect.
+        </Text>
         <Text selectable style={styles.copy}>
           {connectedAddress ?? 'Connect a wallet to receive a qualified reward.'}
         </Text>
@@ -817,12 +920,22 @@ export function SurgeScreen() {
                       <AppButton
                         loading={payoutMutation.isPending}
                         disabled={
-                          held || Boolean(payoutProblem) || walletBusy || surgeQuery.isError || quoteMutation.isPending
+                          held ||
+                          Boolean(payoutProblem) ||
+                          walletBusy ||
+                          surgeQuery.isError ||
+                          quoteMutation.isPending ||
+                          !networkStatus.data?.payouts_enabled
                         }
                         onPress={() => payoutMutation.mutate(e.id)}
                       >
                         Pay exact locked SOL
                       </AppButton>
+                      {!networkStatus.data?.payouts_enabled && (
+                        <Text style={styles.copy}>
+                          New payouts are paused. Existing paid receipts remain available.
+                        </Text>
+                      )}
                     </>
                   ) : null}
                   {e.status === 'payout_pending' ? (

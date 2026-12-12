@@ -6,11 +6,11 @@ const productionApiBaseUrl = "https://skillsroom-api-production.up.railway.app";
 const webAppUrl = trimTrailingSlash(process.env.EXPO_PUBLIC_WEB_APP_URL ?? "https://skillsroom.xyz");
 const productionStreamingOauthRedirectUri = "https://skillsroom.xyz/api/streaming/oauth/mobile-callback";
 const appScheme = "skillsroom-surge";
-const configuredApiBaseUrl = trimTrailingSlash(process.env.EXPO_PUBLIC_SURGE_API_BASE_URL ?? (__DEV__ ? "http://127.0.0.1:4100" : productionApiBaseUrl));
 const appVariant = Constants.expoConfig?.extra?.appVariant === "development" ? "development" : "production";
+const configuredApiBaseUrl = trimTrailingSlash(process.env.EXPO_PUBLIC_SURGE_API_BASE_URL ?? (__DEV__ || appVariant === "development" ? "http://127.0.0.1:4100" : productionApiBaseUrl));
 const allowProductionApiInDevelopment = process.env.EXPO_PUBLIC_ALLOW_PRODUCTION_API_IN_DEV === "true";
 
-if (__DEV__ && configuredApiBaseUrl === productionApiBaseUrl && !allowProductionApiInDevelopment) {
+if ((__DEV__ || appVariant === "development") && configuredApiBaseUrl === productionApiBaseUrl && !allowProductionApiInDevelopment) {
   throw new Error("Development builds must use a local or staging API URL. Set EXPO_PUBLIC_ALLOW_PRODUCTION_API_IN_DEV=true only for a deliberate production smoke test.");
 }
 

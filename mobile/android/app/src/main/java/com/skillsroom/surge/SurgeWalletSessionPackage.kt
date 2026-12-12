@@ -48,6 +48,20 @@ class SurgeWalletSessionModule(context: ReactApplicationContext) : ReactContextB
     }
 
     @ReactMethod
+    fun beginEvidence(roomId: String, promise: Promise) {
+        if (!roomId.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))) {
+            promise.reject("EVIDENCE_ROOM_INVALID", "Open a valid match before choosing evidence.")
+            return
+        }
+        reactApplicationContext.runOnUiQueueThread {
+            SurgeWalletSessionService.begin(reactApplicationContext, roomId) { error ->
+                if (error == null) promise.resolve(true)
+                else promise.reject("EVIDENCE_SESSION_UNAVAILABLE", "Could not protect image selection. Return to Skillsroom and try again.", error)
+            }
+        }
+    }
+
+    @ReactMethod
     fun end(promise: Promise) {
         reactApplicationContext.runOnUiQueueThread {
             try {

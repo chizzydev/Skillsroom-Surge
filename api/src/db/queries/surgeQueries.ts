@@ -145,10 +145,13 @@ export const surgeQueries = {
   listMyOffers: async (userId:string, db:Queryable=dbPool):Promise<SurgeOfferCard[]> => {
     const result=await db.query<SurgeOfferCard>(`SELECT so.*,sd.match_room_id,sd.match_challenge_id,sd.status AS demand_status,
       sd.creator_user_id,pp.username AS creator_username,pp.display_name AS creator_display_name,
-      g.slug AS game_slug,g.name AS game_name,mr.title,mr.room_code,sd.platform,sd.region,sd.skill_level
+      g.slug AS game_slug,g.name AS game_name,mr.title,mr.room_code,sd.platform,sd.region,sd.skill_level,
+      ns.id AS shortage_id,ns.kind AS rescue_kind,nc.name AS campaign_name
       FROM surge_offers so
       INNER JOIN surge_demands sd ON sd.id=so.demand_id
       INNER JOIN match_rooms mr ON mr.id=sd.match_room_id
+      LEFT JOIN network_shortages ns ON ns.demand_id=sd.id
+      LEFT JOIN network_campaigns nc ON nc.id=ns.campaign_id
       LEFT JOIN games g ON g.id=sd.game_id
       LEFT JOIN player_profiles pp ON pp.user_id=sd.creator_user_id
       WHERE so.recipient_user_id=$1 AND so.status IN ('delivered','viewed')
@@ -159,6 +162,7 @@ export const surgeQueries = {
 
   listMyDemands: async (userId:string, db:Queryable=dbPool):Promise<SurgeDemandCard[]> => {
     const result=await db.query<SurgeDemandCard>(`SELECT sd.*,g.slug AS game_slug,g.name AS game_name,mr.title,mr.room_code,
+      (SELECT id FROM network_shortages WHERE demand_id=sd.id) AS shortage_id,
       COUNT(so.id)::int AS offer_count,
       COUNT(so.id) FILTER(WHERE so.status IN ('delivered','viewed') AND so.expires_at>NOW())::int AS live_offer_count
       FROM surge_demands sd

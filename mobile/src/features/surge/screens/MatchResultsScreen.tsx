@@ -1,12 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { router, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { readEvidenceDraft, clearEvidenceDraft } from '../../uploads/evidence-draft'
 import { EvidenceUploadField } from '../../uploads/components/EvidenceUploadField'
 import { EvidenceImage } from '../../uploads/components/EvidenceImage'
 import type { UploadedEvidence } from '../../../api/uploads'
 import { resultProofPayload } from '../result-proof'
 import { StyleSheet, Text, TextInput, View } from 'react-native'
-import { getRoomResults, respondToResultClaim, startMatchPlay, submitResultClaim } from '../../../api/rooms'
+import {
+  checkInTournamentMatch,
+  getRoomTimeline,
+  getRoomResults,
+  respondToResultClaim,
+  startMatchPlay,
+  submitResultClaim,
+} from '../../../api/rooms'
 import { plainApiError } from '../../../api/errors'
 import { AppScreen } from '../../../components/screen/AppScreen'
 import { AppButton } from '../../../components/ui/AppButton'
@@ -25,6 +33,27 @@ export function MatchResultsScreen() {
     [image, setImage] = useState<UploadedEvidence | null>(null)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'error' | 'success'; message: string } | null>(null)
+  useEffect(() => {
+    let current = true
+    if (userId)
+      void readEvidenceDraft(userId)
+        .then((draft) => {
+          if (!current || !draft || draft.roomId !== roomId || useAuthStore.getState().user?.id !== userId) return
+          setScore(draft.score)
+          setProof(draft.link)
+          setImage(draft.image)
+          setNotice({
+            tone: 'success',
+            message: draft.image
+              ? 'Your uploaded proof is restored. Review it before submitting.'
+              : 'Your match is restored. If image selection was interrupted, choose the image again; no result was submitted.',
+          })
+        })
+        .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [userId, roomId])
   const query = useQuery({
     queryKey: ['match-results', userId, roomId],
     queryFn: () => getRoomResults(roomId),
@@ -34,8 +63,26 @@ export function MatchResultsScreen() {
   const data = query.data,
     myParticipant = data?.participants.find((p) => p.user_id === userId && p.participant_status === 'joined')
   const pending = data?.claims?.find((c) => c.status === 'submitted')
+  const metadata = data?.room.metadata as Record<string, unknown> | undefined
+  const tournament = typeof metadata?.tournament_match_id === 'string' && typeof metadata?.tournament_id === 'string'
+  const timeline = useQuery({
+    queryKey: ['match-timeline', userId, roomId],
+    queryFn: () => getRoomTimeline(roomId),
+    enabled: Boolean(userId && roomId && tournament),
+    refetchInterval: 4000,
+  })
+  const checkIns = timeline.data?.tournament_match_check_ins ?? []
+  const checkedIn = checkIns.some((c) => c.user_id === userId)
+  const joined = data?.participants.filter((p) => p.participant_status === 'joined') ?? []
+  const allCheckedIn = Boolean(
+    timeline.data &&
+    !timeline.isError &&
+    joined.length &&
+    joined.every((p) => checkIns.some((c) => c.participant_id === p.id)),
+  )
   const mutation = useMutation({
-    mutationFn: async (action: 'start' | 'submit' | 'agree' | 'dispute') => {
+    mutationFn: async (action: 'check-in' | 'start' | 'submit' | 'agree' | 'dispute') => {
+      if (action === 'check-in') return checkInTournamentMatch(roomId)
       if (action === 'start') return startMatchPlay(roomId)
       if (action === 'submit')
         return submitResultClaim(roomId, resultProofPayload(myParticipant!.id, image, score, proof))
@@ -43,16 +90,23 @@ export function MatchResultsScreen() {
       return respondToResultClaim(pending.id, { response: action })
     },
     onSuccess: async (_result, action) => {
+      if (action === 'submit') {
+        const draft = await readEvidenceDraft(userId)
+        if (draft?.roomId === roomId) await clearEvidenceDraft(draft.id)
+      }
       setNotice({
         tone: 'success',
         message:
-          action === 'start'
-            ? 'Readiness saved. Play starts when both players confirm.'
-            : 'Result action saved. Qualification follows agreement or review.',
+          action === 'check-in'
+            ? 'Event check-in saved. Both players must check in before confirming readiness.'
+            : action === 'start'
+              ? 'Readiness saved. Play starts when both players confirm.'
+              : 'Result action saved. Qualification follows agreement or review.',
       })
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['match-results'] }),
         qc.invalidateQueries({ queryKey: ['surge'] }),
+        qc.invalidateQueries({ queryKey: ['match-timeline'] }),
       ])
     },
     onError: (error) =>
@@ -80,9 +134,39 @@ export function MatchResultsScreen() {
           Refresh result
         </AppButton>
         {data?.room.status === 'funded' && myParticipant ? (
-          <AppButton loading={mutation.isPending} onPress={() => mutation.mutate('start')}>
-            Confirm ready to play
-          </AppButton>
+          <>
+            {tournament && (
+              <>
+                <Text style={styles.copy}>
+                  {checkedIn
+                    ? 'Your event check-in is confirmed.'
+                    : 'Check in to this event match before confirming readiness.'}
+                </Text>
+                {timeline.isError && (
+                  <FormNotice tone="error" message="Event check-ins could not be refreshed. Retry before continuing." />
+                )}
+                {!checkedIn && (
+                  <AppButton
+                    loading={mutation.isPending}
+                    disabled={query.isError}
+                    onPress={() => mutation.mutate('check-in')}
+                  >
+                    Check in to event match
+                  </AppButton>
+                )}
+                {checkedIn && !allCheckedIn && (
+                  <Text style={styles.copy}>Waiting for the other player to check in.</Text>
+                )}
+              </>
+            )}
+            <AppButton
+              loading={mutation.isPending}
+              disabled={query.isError || (tournament && !allCheckedIn)}
+              onPress={() => mutation.mutate('start')}
+            >
+              Confirm ready to play
+            </AppButton>
+          </>
         ) : null}
       </SurfaceCard>
       {canSubmit ? (
@@ -97,7 +181,12 @@ export function MatchResultsScreen() {
             disabled={mutation.isPending}
             onUploaded={setImage}
             onBusyChange={setUploadBusy}
+            draftFields={{ score, link: proof }}
+            uploadedEvidence={image}
           />
+          {image ? (
+            <Text style={styles.copy}>Uploaded image proof is ready. Submission still requires your confirmation.</Text>
+          ) : null}
           <TextInput
             accessibilityLabel="Score summary (optional)"
             placeholder="Score summary (optional)"

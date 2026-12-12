@@ -146,7 +146,7 @@ export type NotificationChannel = "in_app" | "email" | "sms";
 export type NotificationStatus = "unread" | "read" | "archived";
 export type MobilePushProvider = "expo";
 export type MobilePushPlatform = "android" | "ios";
-export type MobilePushOutboxStatus = "queued" | "sending" | "delivered" | "failed" | "cancelled";
+export type MobilePushOutboxStatus = "queued" | "sending" | "accepted" | "unknown" | "delivered" | "failed" | "cancelled";
 export type RoomInviteStatus = "pending" | "accepted" | "declined" | "expired" | "cancelled";
 export type ActivityFeedVisibility = "public" | "participants" | "admins";
 export type CommunityClanVisibility = "public" | "invite_only" | "hidden";
@@ -912,6 +912,7 @@ export type MobilePushDevice = {
 };
 
 export type MobilePushOutboxItem = {
+  lease_id?: string;
   id: string;
   notification_id: string;
   user_id: string;

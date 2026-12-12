@@ -1,6 +1,7 @@
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+apply plugin: "com.google.gms.google-services"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
@@ -19,6 +20,8 @@ react {
     // works correctly with Expo projects.
     cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
     bundleCommand = "export:embed"
+    // Bound Metro memory on qualification/release builds on this host.
+    extraPackagerArgs = ["--max-workers", "1"]
 
     /* Folders */
      //   The root of your project, i.e. where "package.json" lives. Default is '../..'
@@ -152,6 +155,14 @@ android {
         debug {
             signingConfig signingConfigs.debug
             applicationIdSuffix '.dev'
+        }
+        // Bundled JS with the existing development signing identity, isolated package and API.
+        qualification {
+            initWith debug
+            debuggable false
+            applicationIdSuffix '.dev'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
         }
         release {
             debuggable false

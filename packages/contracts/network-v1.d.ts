@@ -48,11 +48,13 @@ export type MetricRatio = {
 };
 export type RadarCohort = {
   game_id: string;
+  game_slug: string;
   game_name: string;
   platform: string;
   region: string;
   skill_level: string;
   demand_count: number;
+  event_demand_count?: number;
   ready_supply: number;
   highest_incentive_usd: string | null;
   expires_at: string;

@@ -13,6 +13,9 @@ export type SurgeReadyWindow = {
   expires_at: string
 }
 export type SurgeOffer = {
+  shortage_id?: string | null
+  rescue_kind?: string | null
+  campaign_name?: string | null
   id: string
   demand_id: string
   ready_window_id?: string | null
@@ -36,6 +39,7 @@ export type SurgeOffer = {
   skill_level: string
 }
 export type SurgeDemand = {
+  shortage_id?: string | null
   id: string
   match_challenge_id: string
   match_room_id: string

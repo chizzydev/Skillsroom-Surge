@@ -610,7 +610,7 @@ export const campaignService = {
             actionUrl: `/surge/offers/${offer.id}`,
             notificationType: "surge_offer",
             matchRoomId: room.id,
-            metadata: { offer_id: offer.id, network_round_id: round.id },
+            metadata: { offer_id: offer.id, network_round_id: round.id, shortage_id:s.id, campaign_name:c.name, rescue_kind:s.kind, expires_at:expiry.toISOString() },
           },
           db,
         );

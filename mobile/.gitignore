@@ -38,9 +38,8 @@ yarn-error.*
 
 app-example
 
-# generated native folders
+# iOS remains generated; canonical Android sources are versioned.
 /ios
-/android
 
 .env.local
 surge-proxy/.env

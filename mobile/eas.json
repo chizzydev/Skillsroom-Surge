@@ -1,0 +1,12 @@
+{
+  "cli": { "version": ">= 28.0.0", "appVersionSource": "local" },
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal", "env": { "APP_VARIANT": "development" } },
+    "qualification": {
+      "distribution": "internal",
+      "android": { "gradleCommand": ":app:assembleQualification" },
+      "env": { "APP_VARIANT": "development" }
+    },
+    "production": { "android": { "buildType": "apk" }, "env": { "APP_VARIANT": "production" } }
+  }
+}

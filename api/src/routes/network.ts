@@ -19,6 +19,23 @@ import { dbPool } from "../config/db.js";
 
 export const networkRouter = Router();
 networkRouter.use(requireAuth);
+networkRouter.get('/push/status',asyncHandler(async(req,res)=>{
+  const deliveries=(await dbPool.query("SELECT id,notification_id,state,error_code,created_at,receipt_checked_at FROM mobile_push_deliveries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20",[req.authUser!.id])).rows;
+  const events=(await dbPool.query("SELECT notification_id,event,installation_id,observed_at FROM mobile_push_device_events WHERE user_id=$1 ORDER BY observed_at DESC LIMIT 20",[req.authUser!.id])).rows;
+  res.json(ok({deliveries,events,provider_receipt_means:'FCM handoff; device presentation is separate'}));
+}));
+networkRouter.post('/push/events',sensitiveMutationLimiter,validateRequest({body:z.object({notificationId:z.string().uuid(),installationId:z.string().min(6).max(200),event:z.enum(['received','opened'])}).strict()}),asyncHandler(async(req,res)=>{
+  const inserted=await dbPool.query(`INSERT INTO mobile_push_device_events(notification_id,user_id,installation_id,event)
+   SELECT n.id,n.user_id,$3,$4 FROM user_notifications n WHERE n.id=$1 AND n.user_id=$2 AND EXISTS(SELECT 1 FROM mobile_push_devices d WHERE d.user_id=$2 AND d.installation_id=$3 AND d.enabled)
+   ON CONFLICT(notification_id,user_id,installation_id,event) DO NOTHING RETURNING id`,[req.body.notificationId,req.authUser!.id,req.body.installationId,req.body.event]);
+  res.json(ok({recorded:Boolean(inserted.rowCount)}));
+}));
+networkRouter.get("/status", asyncHandler(async (_req,res) => {
+  res.json(ok(await projectionService.playerStatus()));
+}));
+networkRouter.get("/activity", asyncHandler(async (req,res) => {
+  res.json(ok(await projectionService.activity(req.authUser!)));
+}));
 networkRouter.get(
   "/operator/audit/:type/:id",
   validateRequest({

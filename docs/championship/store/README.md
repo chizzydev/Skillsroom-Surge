@@ -10,7 +10,7 @@ The prepared listing copy and artwork are in this folder. The public GitHub repo
 - APK size: 132,328,501 bytes; includes `arm64-v8a`; SHA-256: `c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3`
 - Network: Solana devnet
 - Store assets: opaque 512×512 icon, 1200×600 banner, and four matching 1080×1920 screenshots
-- Listing short description is within the current 50-character limit
+- Listing short description is within the current 30-character limit
 
 The APK package ID, version, native ABI and digest were checked against the local release APK. The store asset dimensions and file sizes were checked against the current Solana Mobile listing guidelines.
 

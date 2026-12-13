@@ -491,6 +491,7 @@ function pointsSetting(settings: JsonRecord, key: string, fallback: number) {
 
 function dateSetting(settings: JsonRecord, key: string) {
   const value = settings[key];
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : new Date(value);
   if (typeof value !== "string") return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -6174,12 +6175,15 @@ export const tournamentService = {
           },
           client
         );
-        const activeRoom = await matchRoomQueries.updateStatus(room.id, "active", client);
+        const awaitsReadiness = tournament.entry_type === "solo" && tournament.fee_mode === "free" &&
+          tournament.entry_fee_amount_minor === 0 && tournament.settings?.allow_substitutes === true;
+        const linkedStatus = awaitsReadiness ? "funded" : "active";
+        const activeRoom = await matchRoomQueries.updateStatus(room.id, linkedStatus, client);
         await matchRoomQueries.createStateEvent(
           {
             matchRoomId: room.id,
             fromStatus: "draft",
-            toStatus: "active",
+            toStatus: linkedStatus,
             actorUserId: input.actor.id,
             reason: "tournament_match_ready",
             metadata: {
@@ -6195,7 +6199,7 @@ export const tournamentService = {
           {
             tournamentMatchId: match.id,
             matchRoomId: activeRoom.id,
-            status: "active",
+            status: awaitsReadiness ? "room_open" : "active",
             metadata: {
               match_room_linked_at: new Date().toISOString(),
               match_room_linked_by_user_id: input.actor.id

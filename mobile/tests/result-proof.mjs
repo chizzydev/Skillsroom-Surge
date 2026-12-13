@@ -12,12 +12,12 @@ assert.throws(()=>resultProofPayload('player',{...image,evidence_type:'video',mi
 assert.equal(resultProofPayload('player',image,'2-1','https://example.com').evidence.length,2)
 assert.throws(()=>resultProofPayload('player',image,'','file:///local'))
 const calls=[],exports={},source=await readFile(new URL('../src/api/uploads.ts',import.meta.url),'utf8')
-let uploads=0
-vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,require:name=>{
- if(name==='expo-file-system/legacy')return {FileSystemUploadType:{BINARY_CONTENT:0},uploadAsync:async(url,uri,options)=>{calls.push({url,uri,options});return ++uploads===1?{status:401,body:'{}'}:{status:200,body:'{}'}}}
+let uploads=0,currentToken='expired'
+vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,setTimeout,clearTimeout,require:name=>{
+ if(name==='expo-file-system/legacy')return {FileSystemUploadType:{BINARY_CONTENT:0},createUploadTask:(url,uri,options)=>({cancelAsync:async()=>{},uploadAsync:async()=>{calls.push({url,uri,options});return ++uploads===1?{status:401,body:'{}'}:{status:200,body:'{}'}}})}
  if(name==='../config/env')return {env:{apiBaseUrl:'http://127.0.0.1:4100'}}
- if(name==='./session')return {getStoredTokens:async()=>({accessToken:'expired'})}
- if(name==='./client')return {ApiError:Error,refreshAccessToken:async()=>{calls.push('refresh');return 'renewed'},apiRequest:async(route)=>{calls.push(route);return route==='/evidence/uploads'?{upload:{id:'11111111-1111-4111-8111-111111111111',upload_url:'/evidence/uploads/11111111-1111-4111-8111-111111111111/content'}}:{evidence:image}}}
+ if(name==='./session')return {getStoredTokens:async()=>({accessToken:currentToken})}
+ if(name==='./client')return {ApiError:Error,sameSession:(a,b)=>['expired','renewed'].includes(a)&&['expired','renewed'].includes(b),refreshAccessToken:async()=>{calls.push('refresh');currentToken='renewed';return currentToken},apiRequest:async(route)=>{calls.push(route);return route==='/evidence/uploads'?{upload:{id:'11111111-1111-4111-8111-111111111111',upload_url:'/evidence/uploads/11111111-1111-4111-8111-111111111111/content'}}:{evidence:image}}}
  throw new Error(name)
 }})
 assert.equal((await exports.uploadEvidenceFile({context_type:'match_room',context_id:'lab',uri:'file:///proof.png',mime_type:'image/png'})).url,image.url)

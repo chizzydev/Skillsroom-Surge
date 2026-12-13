@@ -1,4 +1,5 @@
 import { dbPool } from "../config/db.js";
+import { env } from "../config/env.js";
 import { communityQueries } from "../db/queries/communityQueries.js";
 import type { AuthenticatedUser } from "../types/auth.js";
 import { AppError } from "../utils/AppError.js";
@@ -108,6 +109,7 @@ export const mobilePushNotificationService = {
     }
   },
   kick: () => {
+    if (env.NODE_ENV === "production" && env.SERVICE_ROLE !== "worker") return;
     if (kickTimer) return;
     kickTimer = setTimeout(() => {
       kickTimer = null;

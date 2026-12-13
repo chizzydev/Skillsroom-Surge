@@ -59,3 +59,6 @@ api/.local/
 /infra/postgres-e5*/data/
 /evidence/e5a/db-backups/*.dump
 /evidence/e5a/db-backups/*.backup
+!api/.env.example
+!mobile/.env.example
+/release-private/

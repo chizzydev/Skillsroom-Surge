@@ -4,7 +4,7 @@ import { Text } from 'react-native'
 import { AppScreen } from '../../components/screen/AppScreen'
 import { AppButton } from '../../components/ui/AppButton'
 import { FormNotice } from '../../components/ui/FormNotice'
-import { parseSurgeTarget } from './targets'
+import { parseSurgeTarget, targetScheme } from './targets'
 import { clearPendingTarget } from './pending-target'
 import { viewSurgeOffer } from '../../api/surge'
 import { loadNetworkShortage } from '../../api/network'
@@ -23,7 +23,7 @@ export function TargetScreen() {
     [error, setError] = useState<string | null>(null)
   const uri =
     params.uri ??
-    `skillsroom-surge://target?kind=${params.kind ?? ''}&id=${params.id ?? ''}&expires=${encodeURIComponent(params.expires ?? '')}&environment=${params.environment ?? ''}&version=${params.version ?? ''}`
+    `${targetScheme}://target?kind=${params.kind ?? ''}&id=${params.id ?? ''}&expires=${encodeURIComponent(params.expires ?? '')}&environment=${params.environment ?? ''}&version=${params.version ?? ''}`
   useEffect(() => {
     let live = true
     void (async () => {

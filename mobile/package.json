@@ -1,6 +1,7 @@
 {
   "name": "skillsroom-surge-e0-v0-1-4",
   "scripts": {
+    "postinstall": "node scripts/apply-mwa-result-fix.cjs",
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
     "build": "tsc --noEmit && npm run android:build",

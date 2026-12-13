@@ -11,6 +11,9 @@ type PgLikeError = Error & {
 
 function normalizeUnexpectedError(error: unknown) {
   if (error instanceof AppError) return error;
+  const parser=error as {type?:string};
+  if(parser?.type==="entity.parse.failed")return new AppError("Request JSON is invalid.",400,"INVALID_JSON");
+  if(parser?.type==="entity.too.large")return new AppError("Request is too large.",413,"REQUEST_TOO_LARGE");
 
   const pgError = error as PgLikeError | null;
   if (pgError?.code === "55P03" || pgError?.code === "40P01")

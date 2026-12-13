@@ -276,9 +276,10 @@ export const profileQueries = {
 
   listGameAccounts: async (userId: string, db: Queryable = dbPool): Promise<UserGameAccount[]> => {
     const result = await db.query<UserGameAccount>(
-      `SELECT * FROM user_game_accounts
-       WHERE user_id = $1
-       ORDER BY is_primary DESC, created_at DESC`,
+      `SELECT ga.*,g.slug AS game_slug,g.name AS game_name FROM user_game_accounts ga
+       JOIN games g ON g.id=ga.game_id
+       WHERE ga.user_id = $1
+       ORDER BY ga.is_primary DESC, ga.created_at DESC`,
       [userId]
     );
 

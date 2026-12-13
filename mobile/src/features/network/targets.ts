@@ -6,6 +6,8 @@ export type SurgeTarget = {
   version: '1'
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+export const targetScheme = typeof process !== 'undefined' && process.env.EXPO_PUBLIC_SURGE_APP_SCHEME === 'skillsroom-surge-championship'
+  ? 'skillsroom-surge-championship' : 'skillsroom-surge'
 export function parseSurgeTarget(input: string, now = Date.now(), allowExpired = false): SurgeTarget {
   if (input.length > 700) throw new Error('This rescue code is too long.')
   let url: URL
@@ -15,7 +17,7 @@ export function parseSurgeTarget(input: string, now = Date.now(), allowExpired =
     throw new Error('This is not a Skillsroom rescue code.')
   }
   if (
-    url.protocol !== 'skillsroom-surge:' ||
+    url.protocol !== `${targetScheme}:` ||
     url.hostname !== 'target' ||
     !['', '/'].includes(url.pathname) ||
     url.username ||
@@ -44,7 +46,7 @@ export function parseSurgeTarget(input: string, now = Date.now(), allowExpired =
   return { kind: kind as SurgeTarget['kind'], id, expiresAt, environment: 'devnet', version: '1' }
 }
 export function targetUri(target: SurgeTarget) {
-  return `skillsroom-surge://target?kind=${target.kind}&id=${encodeURIComponent(target.id)}&expires=${encodeURIComponent(target.expiresAt)}&environment=devnet&version=1`
+  return `${targetScheme}://target?kind=${target.kind}&id=${encodeURIComponent(target.id)}&expires=${encodeURIComponent(target.expiresAt)}&environment=devnet&version=1`
 }
 
 export function targetFromNotification(data: Record<string, unknown>, now = Date.now()) {

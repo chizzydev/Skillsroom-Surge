@@ -33,6 +33,37 @@ async function loadSource(
   return exports
 }
 const targets = await loadSource('src/features/network/targets.ts')
+class ReleaseApiError extends Error { constructor(message, status, code) { super(message); this.status = status; this.code = code } }
+const releaseErrors = await loadSource('src/api/errors.ts', () => ({ ApiError: ReleaseApiError }), { Error, TypeError })
+assert.equal(releaseErrors.plainApiError(new Error('java.util.concurrent.CancellationException')), "Request cancelled. You can try again when you're ready.")
+assert.equal(releaseErrors.plainApiError(new Error('com.wallet.NativeException: private native diagnostic'), 'Reconnect your wallet.'), 'Reconnect your wallet.')
+assert.equal(releaseErrors.plainApiError(new Error('Wallet account changed. Reconnect before verifying.')), 'Wallet account changed. Reconnect before verifying.')
+assert.equal(releaseErrors.plainApiError(new ReleaseApiError('provider error', 0)), 'Skillsroom is not reachable right now. Check your connection and try again.')
+assert.equal(releaseErrors.plainApiError(new ReleaseApiError('denied', 401, 'INVALID_CREDENTIALS')), 'Email, username, or password is incorrect.')
+assert.equal(releaseErrors.plainApiError(new Error('Local association cancelled by user'), 'Wallet request cancelled or unavailable.'), 'Wallet request cancelled or unavailable.')
+assert.equal(releaseErrors.plainApiError(new Error('ck3: Unable to connect to websocket server'), 'Wallet cleanup did not finish.'), 'Wallet cleanup did not finish.')
+const unavailableWallet = Object.assign(new Error('android.content.ActivityNotFoundException: association=synthetic-test-only'), { code: 'ERROR_WALLET_NOT_FOUND' })
+assert.equal(releaseErrors.plainApiError(unavailableWallet), 'No compatible wallet is available. Install or enable a Solana wallet, then reconnect.')
+console.log('RELEASE_CANCELLATION_NATIVE_DIAGNOSTIC_AND_NETWORK_ERRORS=PASS')
+const revocation = await loadSource('src/features/surge/wallet-revocation.ts')
+const revocationEvents = []
+assert.deepEqual(JSON.parse(JSON.stringify(await revocation.revokeWalletSession({
+  revokeServer: async () => { revocationEvents.push('server') },
+  deauthorizeWallet: async () => { revocationEvents.push('wallet'); throw new Error('synthetic wallet timeout') },
+  clearLocalWallet: async () => { revocationEvents.push('local') },
+}))), { serverRevoked: true, walletCleanupComplete: false })
+assert.deepEqual(revocationEvents, ['server', 'wallet', 'local'])
+revocationEvents.length = 0
+await assert.rejects(revocation.revokeWalletSession({
+  revokeServer: async () => { revocationEvents.push('server'); throw new Error('synthetic server offline') },
+  deauthorizeWallet: async () => { revocationEvents.push('wallet') },
+  clearLocalWallet: async () => { revocationEvents.push('local') },
+}), /synthetic server offline/)
+assert.deepEqual(revocationEvents, ['server', 'local'])
+assert.deepEqual(JSON.parse(JSON.stringify(await revocation.revokeWalletSession({
+  revokeServer: async () => {}, deauthorizeWallet: async () => {}, clearLocalWallet: async () => {},
+}))), { serverRevoked: true, walletCleanupComplete: true })
+console.log('RELEASE_REVOCATION_CLEARS_LOCAL_STATE_DURING_WALLET_OR_SERVER_FAILURE=PASS')
 const target = {
   kind: 'shortage',
   id: 'a46dc921-250f-4ce4-8da9-565b3b5dad20',
@@ -534,11 +565,11 @@ const uploads = await loadSource('src/api/uploads.ts', (name) => {
   if (name === 'expo-file-system/legacy')
     return {
       FileSystemUploadType: { BINARY_CONTENT: 0 },
-      uploadAsync: async () => {
+      createUploadTask: () => ({ cancelAsync: async () => {}, uploadAsync: async () => {
         puts++
         if (switchedAt === 'put') uploadToken = 'account-b'
         return { status: 200 }
-      },
+      } }),
     }
   if (name === '../config/env') return { env: { apiBaseUrl: 'http://127.0.0.1:4100' } }
   if (name === './session') return { getStoredTokens: async () => ({ accessToken: uploadToken }) }
@@ -692,3 +723,57 @@ for (const name of [
     1,
   )
 console.log('SURGE_WIDGET_BOOT_PACKAGE_REBASE_CONFIG_IDEMPOTENCY=PASS')
+
+const releaseTargets = await loadSource('src/features/network/targets.ts', undefined, {
+  process: { env: { EXPO_PUBLIC_SURGE_APP_SCHEME: 'skillsroom-surge-championship' } },
+})
+const releaseUri = releaseTargets.targetUri(target)
+assert.ok(releaseUri.startsWith('skillsroom-surge-championship://target?'))
+assert.equal(releaseTargets.parseSurgeTarget(releaseUri).id, target.id)
+assert.throws(() => releaseTargets.parseSurgeTarget(uri))
+console.log('RELEASE_SCHEME_ISOLATED_FROM_HISTORICAL_APPLICATIONS=PASS')
+
+const deadlineCallbacks = []
+let deadlineCleanups = 0
+const bounded = await loadSource('src/api/client.ts', (name) => {
+  if (name === '../config/env') return { env: { apiBaseUrl: 'https://release.invalid' } }
+  if (name === './session') return {}
+  throw Error(name)
+}, {
+  fetch: (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(Error('request aborted')))
+    if (options.signal.aborted) reject(Error('request aborted'))
+  }),
+  setTimeout: (fn) => { deadlineCallbacks.push(fn); return deadlineCallbacks.length },
+  clearTimeout: () => { deadlineCleanups++ },
+})
+const releaseStalledRequest = bounded.boundedApiFetch('https://release.invalid')
+deadlineCallbacks.shift()()
+await assert.rejects(releaseStalledRequest, /request aborted/)
+const callerCancellation = new AbortController()
+const cancelled = bounded.boundedApiFetch('https://release.invalid', { signal: callerCancellation.signal })
+callerCancellation.abort()
+await assert.rejects(cancelled, /request aborted/)
+assert.equal(deadlineCleanups, 2)
+console.log('RELEASE_API_TIMEOUT_AND_CALLER_CANCELLATION=PASS')
+
+const uploadDeadlines=[]
+let nativeCancellations=0, timedOutCompletions=0
+const stalledUpload=await loadSource('src/api/uploads.ts',(name)=>{
+  if(name==='expo-file-system/legacy')return {FileSystemUploadType:{BINARY_CONTENT:0},createUploadTask:()=>({uploadAsync:()=>new Promise(()=>{}),cancelAsync:async()=>{nativeCancellations++}})}
+  if(name==='../config/env')return {env:{apiBaseUrl:'https://release.invalid'}}
+  if(name==='./session')return {getStoredTokens:async()=>({accessToken:'one-session'})}
+  if(name==='./client')return {ApiError:Error,sameSession:(a,b)=>a===b,apiRequest:async(path)=>{
+    if(path==='/evidence/uploads')return {upload:{id:target.id,upload_url:`/evidence/uploads/${target.id}/content`}}
+    timedOutCompletions++;return {}
+  }}
+  throw Error(name)
+},{setTimeout:(fn)=>{uploadDeadlines.push(fn);return 1},clearTimeout:()=>{}})
+const pendingUpload=stalledUpload.uploadEvidenceFile({context_type:'match_room',context_id:target.id,uri:'file:///fixture.png',mime_type:'image/png'})
+for(let i=0;i<20&&!uploadDeadlines.length;i++)await Promise.resolve()
+assert.equal(uploadDeadlines.length,1)
+uploadDeadlines.shift()()
+await assert.rejects(pendingUpload,/Upload timed out/)
+assert.equal(nativeCancellations,1)
+assert.equal(timedOutCompletions,0)
+console.log('RELEASE_UPLOAD_DEADLINE_CANCELS_NATIVE_TASK_NO_AUTO_COMPLETE=PASS')

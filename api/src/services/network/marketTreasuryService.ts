@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { Connection, PublicKey } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import { dbPool } from "../../config/db.js";
 import type { Queryable } from "../../db/dbTypes.js";
 import { AppError } from "../../utils/AppError.js";
 import { coingeckoSolSnapshot } from "../coingeckoSolSnapshot.js";
 import { canonicalQuotePrice } from "../surgeRewardQuotePolicy.js";
-import { DEVNET_GENESIS } from "../surgeSolanaNetwork.js";
+import {
+  DEVNET_GENESIS,
+  releaseDevnetConnection,
+} from "../surgeSolanaNetwork.js";
 import { networkTransaction } from "./networkDb.js";
 import { nativeCoverage } from "./networkPolicy.js";
 
@@ -74,14 +77,14 @@ export const marketTreasuryService = {
       ).rows[0];
     }, existingDb);
   },
-  async observeTreasury() {
-    const address = process.env.NETWORK_E5_TREASURY_ADDRESS;
+  async observeTreasury(expectedAddress = process.env.NETWORK_E5_TREASURY_ADDRESS) {
+    const address = expectedAddress;
     if (!address || address === "Gs4CGRTTpKM8bjBkUsLeXj3tecL1MRAd4R5BX7KtnUCo")
       throw denied(
         "A non-witness E5 treasury address is required.",
         "NETWORK_TREASURY_NOT_CONFIGURED",
       );
-    const rpc = new Connection("https://api.devnet.solana.com", "confirmed");
+    const rpc = releaseDevnetConnection();
     const genesis = await rpc.getGenesisHash();
     if (genesis !== DEVNET_GENESIS)
       throw denied(
@@ -103,15 +106,17 @@ export const marketTreasuryService = {
     db: Queryable = dbPool,
     additionalMicros = 0n,
     additionalFee = 0n,
+    expectedAddress: string | undefined = process.env.NETWORK_E5_TREASURY_ADDRESS,
   ) {
     const market = (
       await db.query(
-        "SELECT *,market_timestamp<=clock_timestamp() AND observed_at<=clock_timestamp() AND market_timestamp>clock_timestamp()-INTERVAL '5 minutes' AS fresh FROM network_market_observations ORDER BY observed_at DESC LIMIT 1",
+        "SELECT *,market_timestamp<=clock_timestamp() AND observed_at<=clock_timestamp() AND observed_at>clock_timestamp()-INTERVAL '60 seconds' AND market_timestamp>clock_timestamp()-INTERVAL '5 minutes' AS fresh FROM network_market_observations ORDER BY observed_at DESC LIMIT 1",
       )
     ).rows[0];
     const treasury = (
       await db.query(
-        "SELECT *,observed_at<=clock_timestamp() AND observed_at>clock_timestamp()-INTERVAL '60 seconds' AS fresh FROM network_treasury_observations ORDER BY observed_at DESC LIMIT 1",
+        "SELECT *,observed_at<=clock_timestamp() AND observed_at>clock_timestamp()-INTERVAL '60 seconds' AS fresh FROM network_treasury_observations WHERE ($1::text IS NULL OR address=$1) ORDER BY observed_at DESC LIMIT 1",
+        [expectedAddress ?? null],
       )
     ).rows[0];
     if (!market?.fresh)
@@ -132,16 +137,20 @@ export const marketTreasuryService = {
     ).rows[0];
     const volatile = Boolean(previous?.volatile);
     const totals = (
-      await db.query(`SELECT COALESCE(SUM(reference_microusd) FILTER(WHERE state IN ('offered','accepted','qualified')),0)::text AS unquoted,
-   COALESCE(SUM(locked_lamports) FILTER(WHERE state IN ('quoted','pending')),0)::text AS locked,
-   COALESCE(SUM(fee_reserve_lamports) FILTER(WHERE state NOT IN ('paid','released')),0)::text AS fees FROM network_reservations`)
+      await db.query(`SELECT COALESCE(SUM(r.reference_microusd) FILTER(WHERE r.state IN ('offered','accepted','qualified')),0)::text AS unquoted,
+   COALESCE(SUM(r.locked_lamports) FILTER(WHERE r.state IN ('quoted','pending')),0)::text AS locked,
+   COALESCE(SUM(r.fee_reserve_lamports) FILTER(WHERE r.state NOT IN ('paid','released')),0)::text AS fees
+   FROM network_reservations r LEFT JOIN network_campaign_settlement_policies p ON p.campaign_id=r.campaign_id
+   LEFT JOIN network_settlement_treasuries t ON t.id=p.treasury_id
+   WHERE ($1::text IS NULL OR COALESCE(t.address,$2::text)=$1)`,[expectedAddress??null,process.env.NETWORK_E5_TREASURY_ADDRESS??null])
     ).rows[0];
     // Existing E5 entitlements share this payer but have no network reservation.
     const legacy = (
       await db.query(`SELECT COALESCE(SUM(reference_reward_usd*1000000) FILTER(WHERE e.status='pending_quote'),0)::bigint::text unquoted,
     COALESCE(SUM(reward_lamports) FILTER(WHERE e.status IN ('quoted','payout_pending')),0)::text locked,
     COUNT(*) FILTER(WHERE e.status NOT IN ('paid','cancelled'))::text count
-    FROM surge_reward_entitlements e WHERE NOT EXISTS(SELECT 1 FROM network_reservations r WHERE r.entitlement_id=e.id)`)
+    FROM surge_reward_entitlements e WHERE NOT EXISTS(SELECT 1 FROM network_reservations r WHERE r.entitlement_id=e.id)
+    AND ($1::text IS NULL OR $1::text=$2::text)`,[expectedAddress??null,process.env.NETWORK_E5_TREASURY_ADDRESS??null])
     ).rows[0];
     const unquoted =
       BigInt(totals.unquoted) + BigInt(legacy.unquoted) + additionalMicros;
@@ -152,9 +161,9 @@ export const marketTreasuryService = {
     const since = (
       await db.query(
         `SELECT COALESCE(SUM(reward_lamports+COALESCE((metadata->>'payout_bootstrap_lamports')::bigint,0)+10000),0)::text spent
-    FROM surge_reward_entitlements WHERE status='paid' AND
+    FROM surge_reward_entitlements WHERE status='paid' AND ($3::text IS NULL OR metadata->>'payout_payer'=$3) AND
      (CASE WHEN metadata->>'payout_confirmed_slot' IS NOT NULL THEN (metadata->>'payout_confirmed_slot')::bigint>$2::bigint ELSE paid_at>=(SELECT observed_at FROM network_treasury_observations WHERE id=$1) END)`,
-        [treasury.id, treasury.slot],
+        [treasury.id, treasury.slot, expectedAddress??null],
       )
     ).rows[0];
     const spentSince = BigInt(since.spent),
@@ -165,6 +174,7 @@ export const marketTreasuryService = {
     return {
       market_observation_id: market.id,
       treasury_observation_id: treasury.id,
+      treasury_address: treasury.address,
       reference_valuation_only: true,
       market_timestamp: market.market_timestamp,
       price_usd: market.price_usd,

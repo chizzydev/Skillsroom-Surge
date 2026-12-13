@@ -1,6 +1,8 @@
 declare module "supertest" {
   type TestResponse = {
     status: number;
+    text: string;
+    headers: Record<string, string>;
     body: {
       ok?: boolean;
       error?: {
@@ -16,6 +18,8 @@ declare module "supertest" {
   type TestRequest = Promise<TestResponse> & {
     set(name: string, value: string): TestRequest;
     send(body: unknown): TestRequest;
+    query(value: Record<string, unknown>): TestRequest;
+    type(value: string): TestRequest;
   };
 
   type TestAgent = {

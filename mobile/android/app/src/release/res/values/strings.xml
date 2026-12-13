@@ -1,0 +1,5 @@
+<resources>
+  <string name="app_name">Skillsroom Surge</string>
+  <string name="surge_app_scheme" translatable="false">skillsroom-surge-championship</string>
+  <string name="surge_expo_scheme" translatable="false">exp+skillsroom-surge-championship</string>
+</resources>

@@ -3,7 +3,7 @@ import { transact, useMobileWallet } from '@wallet-ui/react-native-kit'
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { ArrowLeft, Banknote, Clock3, Radio, RefreshCw, ShieldCheck, Swords, Zap } from 'lucide-react-native'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { AppState, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { plainApiError } from '../../../api/errors'
 import { createMatchChallenge, getGames, listMatchChallenges } from '../../../api/rooms'
 import {
@@ -35,6 +35,7 @@ import { MarketCard } from '../../network/network-ui'
 import { rescueHaptic } from '../../network/urgency'
 import { remaining, useClock } from '../../network/use-live-network'
 import { loadNetworkStatus } from '../../../api/network'
+import { settlementMessage } from '../settlement-copy'
 
 type Skill = 'beginner' | 'casual' | 'competitive' | 'expert' | 'any'
 type Notice = { tone: 'error' | 'success' | 'info'; message: string } | null
@@ -853,6 +854,7 @@ export function SurgeScreen() {
           <Text style={styles.empty}>No paid qualified Surge activity has earned a reward yet.</Text>
         ) : null}
         {rewardEntitlements.map((e) => {
+          const automatic = surgeQuery.data?.autonomous_settlements?.find(item => item.entitlement_id === e.id)
           const held = Boolean(e.authorization_status && e.authorization_status !== 'eligible')
           let payoutProblem: string | null = null
           try {
@@ -884,6 +886,7 @@ export function SurgeScreen() {
                 <Text style={styles.readyTime}>{e.room_code}</Text>
               </View>
               <Text style={styles.offerTitle}>{rewardUsd(e.reference_reward_usd)} reference reward</Text>
+              {automatic ? <FormNotice tone={automatic.state === 'held' ? 'warning' : 'info'} message={settlementMessage(automatic.state, automatic.reason)} /> : null}
               {held ? (
                 <FormNotice
                   tone="warning"
@@ -895,13 +898,13 @@ export function SurgeScreen() {
                   <Text style={styles.copy}>
                     {e.title || e.game_name || 'Qualified Surge match'} · earned, but SOL amount is not fixed yet.
                   </Text>
-                  <AppButton
+                  {!automatic ? <AppButton
                     loading={quoteMutation.isPending}
                     disabled={held || surgeQuery.isError || payoutMutation.isPending}
                     onPress={() => quoteMutation.mutate(e.id)}
                   >
                     Lock CoinGecko quote
-                  </AppButton>
+                  </AppButton> : null}
                 </>
               ) : e.status === 'cancelled' ? (
                 <Text style={styles.copy}>This entitlement was cancelled. No payout is available.</Text>
@@ -911,10 +914,10 @@ export function SurgeScreen() {
                     {quoteSol(e.reward_lamports)} SOL · ${Number(e.quote_price_usd || 0).toFixed(4)}/SOL ·{' '}
                     {e.reward_lamports} lamports
                   </Text>
-                  <Text style={styles.demandMeta}>
-                    Data by CoinGecko API · quote locked {timeLabel(e.quote_timestamp)}
+                  <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://www.coingecko.com/en/coins/solana')} style={styles.demandMeta}>
+                    Data provided by CoinGecko ↗ · quote locked {timeLabel(e.quote_timestamp)}
                   </Text>
-                  {e.status === 'quoted' ? (
+                  {e.status === 'quoted' && !automatic ? (
                     <>
                       {payoutProblem ? <Text style={styles.copy}>{payoutProblem}</Text> : null}
                       <AppButton
@@ -938,7 +941,7 @@ export function SurgeScreen() {
                       )}
                     </>
                   ) : null}
-                  {e.status === 'payout_pending' ? (
+                  {e.status === 'payout_pending' && !automatic ? (
                     <>
                       <Text style={styles.copy}>
                         Payout is pending. Retry checks the original reserved signature. An uncertain payment is held

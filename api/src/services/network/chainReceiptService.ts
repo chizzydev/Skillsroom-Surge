@@ -6,7 +6,7 @@ import {
 } from "@solana/web3.js";
 import { dbPool } from "../../config/db.js";
 import { AppError } from "../../utils/AppError.js";
-import { DEVNET_GENESIS } from "../surgeSolanaNetwork.js";
+import { DEVNET_GENESIS, releaseDevnetConnection } from "../surgeSolanaNetwork.js";
 import { networkTransaction, networkAudit } from "./networkDb.js";
 import type { AuthenticatedUser } from "../../types/auth.js";
 type ReadRpc = Pick<
@@ -14,7 +14,7 @@ type ReadRpc = Pick<
   "getGenesisHash" | "getTransaction" | "getSignatureStatuses"
 >;
 export function createChainReceiptService(
-  rpc: ReadRpc = new Connection("https://api.devnet.solana.com", "confirmed"),
+  rpc: ReadRpc = releaseDevnetConnection(),
 ) {
   return {
     async observe(id: string, actor?: AuthenticatedUser) {
@@ -137,3 +137,26 @@ export function createChainReceiptService(
   };
 }
 export const chainReceiptService = createChainReceiptService();
+
+// Receipt hydration records an existing effect; it never signs, broadcasts,
+// changes eligibility, or rewinds a paid job. Keep retrying through finality.
+export async function reconcileSettlementReceipts(
+  resourceId: string,
+  payer: string,
+  observer: Pick<ReturnType<typeof createChainReceiptService>,"observe"> = chainReceiptService,
+) {
+  const rows=(await dbPool.query(`SELECT e.id FROM surge_reward_entitlements e
+    JOIN network_settlement_jobs j ON j.entitlement_id=e.id AND j.state='paid'
+    JOIN network_campaign_settlement_policies p ON p.campaign_id=j.campaign_id
+    JOIN network_settlement_treasuries t ON t.id=p.treasury_id
+    WHERE e.status='paid' AND e.transaction_signature IS NOT NULL AND t.resource_id=$1
+      AND t.address=$2 AND e.metadata->>'payout_payer'=$2
+      AND NOT EXISTS(SELECT 1 FROM network_chain_receipts r WHERE r.entitlement_id=e.id AND r.commitment='finalized')
+    ORDER BY e.paid_at,e.id LIMIT 2`,[resourceId,payer])).rows;
+  const results=[];let failed=false;
+  for(const row of rows){
+    try{results.push(await observer.observe(row.id));}catch{failed=true;}
+  }
+  if(failed)throw new AppError("Confirmed payout receipt observation will retry automatically.",503,"SETTLEMENT_RECEIPT_RECONCILIATION_REQUIRED");
+  return results;
+}

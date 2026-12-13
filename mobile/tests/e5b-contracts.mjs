@@ -70,6 +70,8 @@ export async function runContracts(state, mobile) {
 
   const config = JSON.parse(await read('app.json')).expo
   const manifest = await read('android/app/src/main/AndroidManifest.xml')
+  const defaultStrings = await read('android/app/src/main/res/values/strings.xml')
+  const releaseStrings = await read('android/app/src/release/res/values/strings.xml')
   const releaseManifest = await read('android/app/src/release/AndroidManifest.xml')
   const network = await read('android/app/src/release/res/xml/e0_network_security_config.xml')
   const gradle = await read('android/app/build.gradle')
@@ -93,7 +95,9 @@ export async function runContracts(state, mobile) {
     assert.match(gradle, /namespace 'com.skillsroom.surge'/)
     assert.match(gradle, /applicationId 'com.skillsroom.surge'/)
     assert.match(block(builds, 'debug'), /applicationIdSuffix '.dev'/)
-    assert.match(manifest, /android:scheme="skillsroom-surge"/)
+    assert.match(manifest, /android:scheme="@string\/surge_app_scheme"/)
+    assert.match(defaultStrings, /name="surge_app_scheme"[^>]*>skillsroom-surge<\/string>/)
+    assert.match(releaseStrings, /name="surge_app_scheme"[^>]*>skillsroom-surge-championship<\/string>/)
     assert(!manifest.includes('skillsroom-surge-e0'))
   })
   check('backup and release cleartext are disabled without domain exceptions', () => {

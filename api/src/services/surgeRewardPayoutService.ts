@@ -230,6 +230,10 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
             lamports: amount,
           }),
         );
+        await runtime.beforeSign?.({
+          entitlementId: id, actor, payerPublicKey: payer.publicKey.toBase58(),
+          rewardLamports: amount, bootstrapLamports: bootstrap, transaction: tx, db: client,
+        });
         tx.sign(payer);
         const raw = tx.serialize(),
           signature = bs58.encode(tx.signature!);
@@ -284,7 +288,10 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
         });
         throw error;
       }
-      if (prior.terminal || e.metadata.payout_broadcast_state !== "reserved")
+      if (prior.terminal || (e.metadata.payout_broadcast_state !== "reserved" && !runtime.allowReservedRebroadcast))
+        return { entitlement: e, reused: true, broadcast: false };
+      const sends = Number(e.metadata.payout_broadcast_attempts ?? 0);
+      if (!Number.isSafeInteger(sends) || sends >= 5)
         return { entitlement: e, reused: true, broadcast: false };
       await inspectTrust(client,id);
       await assertSurgePayable(id,actor.id,client);
@@ -294,6 +301,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
       // Persist ambiguity BEFORE sending, while the same session lock excludes revocation.
       e = await metadata(client, e, {
         payout_broadcast_state: "attempting",
+        payout_broadcast_attempts: sends + 1,
         payout_broadcast_started_at: runtime.now().toISOString(),
       });
       await runtime.checkpoint("payout.broadcastIntentCommitted", {
@@ -335,7 +343,7 @@ export function createSurgeRewardPayoutService(runtime: SurgeEconomicRuntime = s
       e = await metadata(client, e, { payout_broadcast_state: "submitted" });
       const result = await reconcile(client, e, rpc, actor);
       return { entitlement: result.e, reused, broadcast: true };
-    });
+    }, runtime.releaseBroadcast);
   }
   return {
     payEntitlement: (id: string, destination: string | undefined, actor: AuthenticatedUser) =>

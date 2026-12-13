@@ -8,6 +8,7 @@ import { adminSettlementsRouter } from "./adminSettlements.js";
 import { adminTeamRouter } from "./adminTeam.js";
 import { adminWalletRouter } from "./adminWallet.js";
 import { authRouter } from "./auth.js";
+import { authLandingRouter } from "./authLanding.js";
 import { communityRouter } from "./community.js";
 import { evidenceAuditRouter } from "./evidenceAudit.js";
 import { gamesRouter } from "./games.js";
@@ -24,6 +25,7 @@ import { networkIdentityRouter } from "./networkIdentity.js";
 import { networkRouter } from "./network.js";
 
 export function registerRoutes(app: Express) {
+  app.use(authLandingRouter);
   app.use("/health", healthRouter);
   app.use("/metrics", metricsRouter);
   app.use("/analytics", analyticsRouter);

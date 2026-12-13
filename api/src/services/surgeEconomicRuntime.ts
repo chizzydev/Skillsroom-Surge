@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection, Keypair, type Transaction } from "@solana/web3.js";
+import { releaseDevnetConnection } from "./surgeSolanaNetwork.js";
 import { env } from "../config/env.js";
 import { dbPool } from "../config/db.js";
 import type { Queryable } from "../db/dbTypes.js";
@@ -32,17 +33,35 @@ export type SurgeRpc = Pick<
 >;
 export type SurgeEconomicRuntime = {
   now: () => Date;
-  market: (db?:Queryable) => Promise<SurgeMarket>;
+  market: (db?: Queryable) => Promise<SurgeMarket>;
   chain: () => SurgeRpc;
   payer: () => Keypair;
-  authorizeBroadcast: (payerPublicKey: string,db?:Queryable) => void | Promise<void>;
-  checkpoint: (name: string, context: { entitlementId: string; signature?: string; rawHash?: string }) => Promise<void>;
+  beforeSign?: (context: {
+    entitlementId: string; actor: import("../types/auth.js").AuthenticatedUser;
+    payerPublicKey: string; rewardLamports: number; bootstrapLamports: number;
+    transaction: Transaction; db: Queryable;
+  }) => Promise<void>;
+  allowReservedRebroadcast?: boolean;
+  releaseBroadcast?: (db: Queryable) => Promise<void>;
+  authorizeBroadcast: (
+    payerPublicKey: string,
+    db?: Queryable,
+  ) => void | Promise<void>;
+  checkpoint: (
+    name: string,
+    context: { entitlementId: string; signature?: string; rawHash?: string },
+  ) => Promise<void>;
 };
 
 export function assertFreshSurgeMarket(market: SurgeMarket, now: Date) {
   const timestamp = market.marketTimestamp,
     seconds = Math.floor(now.getTime() / 1000);
-  if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > seconds || seconds - timestamp > 900)
+  if (
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= 0 ||
+    timestamp > seconds ||
+    seconds - timestamp > 900
+  )
     throw new AppError(
       "CoinGecko must supply a current, non-future market observation.",
       502,
@@ -52,7 +71,11 @@ export function assertFreshSurgeMarket(market: SurgeMarket, now: Date) {
 
 function loadExplicitE5Payer() {
   const db = new URL(env.DATABASE_URL);
-  if (db.hostname !== "127.0.0.1" || db.port !== "55433" || db.pathname !== "/skillsroom_surge_e5_dev")
+  if (
+    db.hostname !== "127.0.0.1" ||
+    db.port !== "55433" ||
+    db.pathname !== "/skillsroom_surge_e5_dev"
+  )
     throw new AppError(
       "Live E5 payout requires the isolated E5 development database.",
       503,
@@ -61,7 +84,12 @@ function loadExplicitE5Payer() {
   const rootValue = process.env.SURGE_E5_RESOURCE_ROOT,
     keyValue = process.env.SURGE_REWARD_WALLET_PATH,
     receiptValue = process.env.SURGE_E5D_HARDENING_RECEIPT;
-  if (process.env.SURGE_PAYOUT_ENABLED !== "true" || !rootValue || !keyValue || !receiptValue)
+  if (
+    process.env.SURGE_PAYOUT_ENABLED !== "true" ||
+    !rootValue ||
+    !keyValue ||
+    !receiptValue
+  )
     throw new AppError(
       "Live payout is disabled until E5D hardening and a dedicated signer are configured.",
       503,
@@ -70,7 +98,13 @@ function loadExplicitE5Payer() {
   const root = fs.realpathSync(rootValue),
     key = fs.realpathSync(keyValue),
     receiptPath = fs.realpathSync(receiptValue);
-  const allowedRoot = path.resolve(process.cwd(), "..", "evidence", "e5d", "private");
+  const allowedRoot = path.resolve(
+    process.cwd(),
+    "..",
+    "evidence",
+    "e5d",
+    "private",
+  );
   if (!root.startsWith(allowedRoot + path.sep))
     throw new AppError(
       "Signing resources must be freshly provisioned under the private E5D resource tree.",
@@ -142,17 +176,31 @@ function loadExplicitE5Payer() {
     !Array.isArray(receipt.forbiddenSignerPublicKeys) ||
     !receipt.forbiddenSignerPublicKeys.length ||
     !Array.isArray(receipt.sources) ||
-    requiredSources.some((required) => !receipt.sources.some((source: { path: string }) => source.path === required))
+    requiredSources.some(
+      (required) =>
+        !receipt.sources.some(
+          (source: { path: string }) => source.path === required,
+        ),
+    )
   )
-    throw new AppError("The E5D hardening receipt is incomplete.", 503, "SURGE_E5D_GATE_REQUIRED");
+    throw new AppError(
+      "The E5D hardening receipt is incomplete.",
+      503,
+      "SURGE_E5D_GATE_REQUIRED",
+    );
   const apiRoot = path.resolve(process.cwd());
   for (const source of receipt.sources) {
     const file = path.resolve(apiRoot, source.path);
     if (
       !file.startsWith(apiRoot + path.sep) ||
-      createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== source.sha256
+      createHash("sha256").update(fs.readFileSync(file)).digest("hex") !==
+        source.sha256
     )
-      throw new AppError("Economic source changed after the hardening gate.", 503, "SURGE_E5D_GATE_STALE");
+      throw new AppError(
+        "Economic source changed after the hardening gate.",
+        503,
+        "SURGE_E5D_GATE_STALE",
+      );
   }
   const bytes = JSON.parse(fs.readFileSync(key, "utf8"));
   if (
@@ -160,7 +208,11 @@ function loadExplicitE5Payer() {
     bytes.length !== 64 ||
     bytes.some((value) => !Number.isInteger(value) || value < 0 || value > 255)
   )
-    throw new AppError("The dedicated E5 signer file is invalid.", 503, "SURGE_SOLANA_PAYER_NOT_CONFIGURED");
+    throw new AppError(
+      "The dedicated E5 signer file is invalid.",
+      503,
+      "SURGE_SOLANA_PAYER_NOT_CONFIGURED",
+    );
   const payer = Keypair.fromSecretKey(Uint8Array.from(bytes));
   if (
     payer.publicKey.toBase58() !== receipt.signerPublicKey ||
@@ -176,26 +228,41 @@ function loadExplicitE5Payer() {
 
 export const surgeEconomicRuntime: SurgeEconomicRuntime = {
   now: () => new Date(),
-  chain: () => new Connection(process.env.SURGE_SOLANA_RPC_URL?.trim() || "https://api.devnet.solana.com", "confirmed"),
+  chain: releaseDevnetConnection,
   payer: loadExplicitE5Payer,
-  authorizeBroadcast: async (payerPublicKey,db=dbPool) => {
-    const identity = (await db.query("SELECT current_database() name,current_setting('data_directory') root"))
-      .rows[0];
+  authorizeBroadcast: async (payerPublicKey, db = dbPool) => {
+    const identity = (
+      await db.query(
+        "SELECT current_database() name,current_setting('data_directory') root",
+      )
+    ).rows[0];
     if (
       identity?.name !== "skillsroom_surge_e5_dev" ||
-      identity.root.replaceAll("\\", "/").toLowerCase() !== "c:/users/hp/skillsroom-surge/infra/postgres-e5/data"
+      identity.root.replaceAll("\\", "/").toLowerCase() !==
+        "c:/users/hp/skillsroom-surge/infra/postgres-e5/data"
     )
-      throw new AppError("Live E5 database identity failed verification.", 503, "SURGE_E5_RESOURCE_BOUNDARY");
+      throw new AppError(
+        "Live E5 database identity failed verification.",
+        503,
+        "SURGE_E5_RESOURCE_BOUNDARY",
+      );
     if (loadExplicitE5Payer().publicKey.toBase58() !== payerPublicKey)
-      throw new AppError("Reserved signer does not match the isolated E5 signer.", 503, "SURGE_E5_RESOURCE_BOUNDARY");
+      throw new AppError(
+        "Reserved signer does not match the isolated E5 signer.",
+        503,
+        "SURGE_E5_RESOURCE_BOUNDARY",
+      );
   },
   checkpoint: async () => {},
   market: async (db) => {
     const observation = await marketTreasuryService.ingest(db);
     const market: SurgeMarket = {
       priceUsd: observation.price_usd,
-      marketTimestamp: Math.floor(new Date(observation.market_timestamp).getTime()/1000),
-      timestampKind: 'last_updated_at', source: 'coingecko_simple_price',
+      marketTimestamp: Math.floor(
+        new Date(observation.market_timestamp).getTime() / 1000,
+      ),
+      timestampKind: "last_updated_at",
+      source: "coingecko_simple_price",
       observedAt: new Date(observation.observed_at).toISOString(),
       marketObservationId: observation.id,
     };

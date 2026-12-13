@@ -97,6 +97,11 @@ export async function verifySelectedWallet(
   return authorization
 }
 export async function disconnectVerifiedWallet() {
-  await apiRequest('/network/wallet/disconnect', { method: 'POST', body: {} })
-  await SecureStore.deleteItemAsync(pendingKey)
+  const pending = await SecureStore.getItemAsync(pendingKey)
+  try {
+    await apiRequest('/network/wallet/disconnect', { method: 'POST', body: {} })
+  } finally {
+    if ((await SecureStore.getItemAsync(pendingKey)) === pending)
+      await SecureStore.deleteItemAsync(pendingKey)
+  }
 }

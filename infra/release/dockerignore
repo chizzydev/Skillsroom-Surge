@@ -1,0 +1,10 @@
+node_modules
+.env*
+.local
+dist
+src/**/*.test.ts
+src/services/e5d/fixtures.ts
+src/workers/*fixture*
+src/workers/*load*
+src/workers/*profile*
+src/workers/*cleanup*

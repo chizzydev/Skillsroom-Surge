@@ -11,6 +11,7 @@ import { SurfaceCard } from "../../../components/ui/SurfaceCard";
 import { colors, radius, spacing } from "../../../constants/theme";
 import { useAuthStore } from "../../../store/auth-store";
 import { getNativeGoogleIdToken } from "../nativeGoogleSignIn";
+import { env } from "../../../config/env";
 
 export function RegisterScreen() {
   const signUp = useAuthStore((state) => state.signUp);
@@ -85,12 +86,13 @@ export function RegisterScreen() {
       <SurfaceCard dark style={styles.hero}>
         <Badge tone="dark">New player</Badge>
         <Text style={styles.heroTitle}>Create your Skillsroom identity.</Text>
-        <Text style={styles.heroCopy}>One profile for rooms, chat, tournaments, wallet activity, evidence, and payout readiness.</Text>
+        <Text style={styles.heroCopy}>Find compatible rescues, verify your wallet and keep proof and outcomes in one player profile.</Text>
       </SurfaceCard>
       <SurfaceCard>
         <Badge>Create account</Badge>
         <Text style={styles.title}>Start playing under clear rules.</Text>
         <Text style={styles.copy}>Use an email you control. Your username is how other players can find you.</Text>
+        {env.googleWebClientId ? <>
         <AppButton variant="secondary" loading={googleLoading} disabled={loading} onPress={submitGoogle}>
           Continue with Google
         </AppButton>
@@ -99,6 +101,7 @@ export function RegisterScreen() {
           <Text style={styles.dividerText}>or</Text>
           <View style={styles.dividerLine} />
         </View>
+        </> : null}
         <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} autoComplete="username" textContentType="username" placeholder="Username" placeholderTextColor={colors.faint} style={styles.input} />
         <TextInput value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" textContentType="emailAddress" keyboardType="email-address" placeholder="Email" placeholderTextColor={colors.faint} style={styles.input} />
         <PasswordInput value={password} onChangeText={setPassword} visible={passwordVisible} onToggle={() => setPasswordVisible((current) => !current)} placeholder="Password" />

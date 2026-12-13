@@ -1,4 +1,8 @@
-# skillsroom-surge-e0-v0-1-4
+# Skillsroom Surge mobile
+
+For the installed championship product, release setup and judge flow, start with the [project README](../README.md) and [judge quickstart](../docs/championship/JUDGE-QUICKSTART.md).
+
+The material below documents the inherited Solana Mobile template foundation. Its example wallet actions are reference code, not the primary Home/Surge/Radar/Activity/Profile journey. The championship flow verifies wallet control with a message and keeps new judge payouts disabled. Certified Seeker hardware qualification is not claimed.
 
 This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
 [@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a

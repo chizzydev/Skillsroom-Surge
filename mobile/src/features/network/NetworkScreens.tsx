@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { settlementMessage } from '../surge/settlement-copy'
 import { Linking, Pressable, Share, Switch, Text, TextInput, View } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import {
@@ -24,6 +25,7 @@ import { RescueQr } from './RescueQr'
 import { CampaignActions, OperatorCreateCampaign, OperatorRecoveryControls } from './OperatorControls'
 import { PlayerProfileCard } from './PlayerProfileCard'
 import { OriginalReturnButton } from './OriginalReturnButton'
+import { targetScheme } from './targets'
 
 const play = () => router.push('/(app)/(tabs)/play')
 export function NetworkHomeScreen() {
@@ -273,7 +275,7 @@ export function OpportunityScreen() {
             disabled={!current}
             onPress={() =>
               setQr(
-                `skillsroom-surge://target?kind=shortage&id=${id}&expires=${encodeURIComponent(new Date(Math.min(Date.parse(q.data!.ends_at), Date.now() + 300000)).toISOString())}&environment=devnet&version=1`,
+                `${targetScheme}://target?kind=shortage&id=${id}&expires=${encodeURIComponent(new Date(Math.min(Date.parse(q.data!.ends_at), Date.now() + 300000)).toISOString())}&environment=devnet&version=1`,
               )
             }
           >
@@ -298,7 +300,7 @@ export function OpportunityScreen() {
             disabled={!current}
             onPress={() =>
               void Share.share({
-                message: `skillsroom-surge://target?kind=shortage&id=${id}&expires=${encodeURIComponent(new Date(Math.min(Date.parse(q.data!.ends_at), Date.now() + 300000)).toISOString())}&environment=devnet&version=1`,
+                message: `${targetScheme}://target?kind=shortage&id=${id}&expires=${encodeURIComponent(new Date(Math.min(Date.parse(q.data!.ends_at), Date.now() + 300000)).toISOString())}&environment=devnet&version=1`,
               })
             }
           >
@@ -358,9 +360,25 @@ export function ActivityScreen() {
         </NetworkEmpty>
       )}
       <Text style={s.title}>Reward history</Text>
-      {rewards.data?.reward_entitlements.map((e) => (
+      <SurfaceCard>
+        <Text style={s.strong}>Settlement proof · prior isolated lab</Text>
+        <Text style={s.copy}>
+          Current rewards show their own campaign settlement status. A prior assumed-play lab match proved one exact payment:
+          0.008621756 devnet SOL (8,621,756 lamports), locked from a $0.50 CoinGecko reference quote.
+          This is historical test evidence, separate from your activity.
+        </Text>
+        <Text accessibilityRole="link" style={s.link}
+          onPress={() => void Linking.openURL('https://www.coingecko.com/en/coins/solana')}>
+          Data provided by CoinGecko · locked historical reference
+        </Text>
+        <Signature value="2neVLSVVjvc97sC4TvQXmWTdhZ2LW58WMMns46aXKGAtF2cGeZQxiKEFfoUKbgU6XFTnxuJ1hAZCmfQQfVFjPvSU" />
+      </SurfaceCard>
+      {rewards.data?.reward_entitlements.map((e) => {
+        const automatic = rewards.data?.autonomous_settlements?.find(item => item.entitlement_id === e.id)
+        return (
         <SurfaceCard key={e.id}>
           <Text style={s.strong}>{e.title || `Room ${e.room_code}`}</Text>
+          {automatic ? <FormNotice tone={automatic.state === 'held' ? 'warning' : 'info'} message={settlementMessage(automatic.state, automatic.reason)} /> : null}
           <Text style={s.copy}>
             {e.status === 'paid' ? 'Solana paid' : e.status.replaceAll('_', ' ')} ·{' '}
             {e.authorization_status || 'Qualification required'}
@@ -386,10 +404,11 @@ export function ActivityScreen() {
           )}
           {e.transaction_signature && <Signature value={e.transaction_signature} />}
           <AppButton variant="secondary" onPress={play}>
-            Open reward actions
+            Open reward details
           </AppButton>
         </SurfaceCard>
-      ))}
+        )
+      })}
     </AppScreen>
   )
 }

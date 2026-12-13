@@ -84,8 +84,8 @@ export async function uploadEvidenceFile(input: {
   const { accessToken } = await getStoredTokens()
   checkOwner(accessToken)
 
-  const send = (token: string) =>
-    FileSystem.uploadAsync(absoluteApiUrl(initiated.upload.upload_url), input.uri, {
+  const send = async (token: string) => {
+    const task = FileSystem.createUploadTask(absoluteApiUrl(initiated.upload.upload_url), input.uri, {
       httpMethod: 'PUT',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
       headers: {
@@ -95,6 +95,21 @@ export async function uploadEvidenceFile(input: {
         'X-Skillsroom-Client': 'mobile',
       },
     })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        void task.cancelAsync().catch(() => {})
+        reject(new ApiError('Upload timed out. Your earlier proof is kept; check your connection and retry.', 0, 'UPLOAD_TIMEOUT'))
+      }, 45000)
+    })
+    try {
+      const result = await Promise.race([task.uploadAsync(), deadline])
+      if (!result) throw new ApiError('Upload was cancelled. You can choose the image again.', 0, 'UPLOAD_CANCELLED')
+      return result
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
   let uploadResult = await send(checkOwner(accessToken))
   if (uploadResult.status === 401) {
     checkOwner((await getStoredTokens()).accessToken)

@@ -20,6 +20,7 @@ export async function withSurgeEconomicLock<T>(
   id: string,
   recipient: string,
   action: (client: PoolClient) => Promise<T>,
+  releaseRuntimeLocks?: (client: PoolClient) => Promise<void>,
 ) {
   const client = await dbPool.connect();
   let key: string | undefined;
@@ -44,6 +45,8 @@ export async function withSurgeEconomicLock<T>(
       throw new AppError("This reward is being updated. Retry the same request.", 409, "SURGE_ECONOMIC_BUSY");
     throw error;
   } finally {
+    if (releaseRuntimeLocks)
+      await releaseRuntimeLocks(client).catch(() => { destroy = true; });
     if (held)
       await client
         .query("SELECT pg_advisory_unlock(hashtextextended('surge-economic:' || $1::text,0))", [key])

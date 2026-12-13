@@ -5,6 +5,18 @@ apply plugin: "com.google.gms.google-services"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
+// Refuse a build whose installed MWA source lost the reviewed result/cleanup fix.
+def mwaFixRoot = file('../../native/mwa')
+def mwaFixLock = new groovy.json.JsonSlurper().parse(new File(mwaFixRoot, 'protocol-3.0.2-patch.json'))
+def mwaJavaRoot = file('../../node_modules/@solana-mobile/mobile-wallet-adapter-protocol/android/src/main/java/com/solanamobile/mobilewalletadapter/reactnative')
+def mwaModuleSource = new File(mwaJavaRoot, 'SolanaMobileWalletAdapterModule.kt')
+def mwaRegistrySource = new File(mwaJavaRoot, 'AssociationResultRegistry.java')
+if (!mwaModuleSource.isFile() || !mwaRegistrySource.isFile() ||
+    java.security.MessageDigest.getInstance('SHA-256').digest(mwaModuleSource.bytes).encodeHex().toString() != mwaFixLock.patchedSha256 ||
+    !java.util.Arrays.equals(mwaRegistrySource.bytes, new File(mwaFixRoot, 'AssociationResultRegistry.java').bytes)) {
+    throw new GradleException('Run node scripts/apply-mwa-result-fix.cjs in mobile before building. Unknown MWA source is refused.')
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -130,8 +142,8 @@ android {
         applicationId 'com.skillsroom.surge'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.0.0"
+        versionCode 100
+        versionName "1.0.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -166,6 +178,7 @@ android {
         }
         release {
             debuggable false
+            applicationIdSuffix '.championship'
             signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()

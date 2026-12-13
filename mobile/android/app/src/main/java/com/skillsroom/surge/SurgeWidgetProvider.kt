@@ -46,10 +46,11 @@ class SurgeWidgetProvider : AppWidgetProvider() {
       val time = if (observed > 0) "Updated " + clock(observed) else "No recent snapshot"
       val rawTarget = snapshot.optString("target")
       val uri = try { Uri.parse(rawTarget) } catch (_: Exception) { null }
-      val safeTarget = fresh && uri?.scheme == "skillsroom-surge" && uri.host == "target" && uri.getQueryParameter("environment") == "devnet" && uri.getQueryParameter("version") == "1" && epoch(uri.getQueryParameter("expires")) > System.currentTimeMillis()
+      val scheme = context.getString(R.string.surge_app_scheme)
+      val safeTarget = fresh && uri?.scheme == scheme && uri.host == "target" && uri.getQueryParameter("environment") == "devnet" && uri.getQueryParameter("version") == "1" && epoch(uri.getQueryParameter("expires")) > System.currentTimeMillis()
       val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
         action = Intent.ACTION_VIEW
-        data = if (safeTarget) uri else Uri.parse("skillsroom-surge://radar")
+        data = if (safeTarget) uri else Uri.parse("$scheme://radar")
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       }
       val pending = PendingIntent.getActivity(context, 7701, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

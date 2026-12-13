@@ -13,6 +13,7 @@ import { FormNotice } from "../../../components/ui/FormNotice";
 import { colors, radius, spacing } from "../../../constants/theme";
 import { useAuthStore } from "../../../store/auth-store";
 import { getNativeGoogleIdToken } from "../nativeGoogleSignIn";
+import { env } from "../../../config/env";
 
 const authArtwork = require("../../../../assets/marketing/skillsroom-premium/tournaments-premium.png");
 
@@ -68,7 +69,7 @@ export function LoginScreen() {
         <View style={styles.heroOverlay}>
           <Badge tone="dark">Account access</Badge>
           <Text style={styles.heroTitle}>Welcome back.</Text>
-          <Text style={styles.heroCopy}>Open your rooms, messages, tournament entries, wallet, and account settings.</Text>
+          <Text style={styles.heroCopy}>Find a match that needs you, verify your wallet and follow every rescue to its outcome.</Text>
           <View style={styles.heroStats}>
             <TrustPill icon={<Swords size={16} color={colors.cyan} />} label="Rooms" />
             <TrustPill icon={<Trophy size={16} color={colors.cyan} />} label="Tourneys" />
@@ -78,7 +79,8 @@ export function LoginScreen() {
       </ImageBackground>
       <SurfaceCard>
         <Text style={styles.title}>Sign in</Text>
-        <Text style={styles.copy}>Use Google or your Skillsroom details. Every session stays tied to your player profile.</Text>
+        <Text style={styles.copy}>Use your Skillsroom email or username. You’ll connect and sign with your wallet from Profile.</Text>
+        {env.googleWebClientId ? <>
         <AppButton variant="secondary" loading={googleLoading} disabled={loading} onPress={submitGoogle}>
           Continue with Google
         </AppButton>
@@ -87,6 +89,7 @@ export function LoginScreen() {
           <Text style={styles.dividerText}>or</Text>
           <View style={styles.dividerLine} />
         </View>
+        </> : null}
         <TextInput
           value={identifier}
           onChangeText={setIdentifier}
@@ -127,11 +130,11 @@ export function LoginScreen() {
         </View>
         <View style={styles.promiseText}>
           <Text style={styles.promiseTitle}>Built for fair play</Text>
-          <Text style={styles.promiseCopy}>Rooms, funding, evidence, chat, and results stay connected so every review is easier to trust.</Text>
+          <Text style={styles.promiseCopy}>Your account stays separate from your verified wallet. Images and result reviews explain why a rescue qualifies.</Text>
         </View>
       </SurfaceCard>
       <View style={styles.featureGrid}>
-        <FeatureCard title="Fund once" copy="Wallet and proof states stay separate from playable balance." />
+        <FeatureCard title="Be ready" copy="Availability expires automatically. Surge finds compatible matches." />
         <FeatureCard title="Play cleanly" copy="Rules, entries, evidence, and review status follow every room." />
         <FeatureCard title="Stay updated" copy="Notifications and chat keep you close to rooms and events." />
       </View>

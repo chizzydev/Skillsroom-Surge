@@ -35,7 +35,16 @@ export function plainApiError(error: unknown, fallback = fallbackMessage) {
     return "Skillsroom is not reachable right now. Check your connection and try again.";
   }
 
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) {
+    const nativeCode = (error as Error & { code?: string }).code ?? "";
+    if (/ERROR_WALLET_NOT_FOUND/.test(nativeCode))
+      return "No compatible wallet is available. Install or enable a Solana wallet, then reconnect.";
+    if (/CancellationException|USER_DECLINED|USER_REJECTED|user (?:declined|rejected|cancelled|canceled)|cancelled by user|canceled by user/i.test(error.message + nativeCode))
+      return fallback === fallbackMessage ? "Request cancelled. You can try again when you're ready." : fallback;
+    if (/websocket server|scenario closed while connecting|timed out waiting for local association/i.test(error.message)) return fallback;
+    if (/^(?:android|java|javax|com|org)\.[\w.$]+(?:Exception|Error)\b/.test(error.message)) return fallback;
+    return error.message;
+  }
 
   return fallback;
 }

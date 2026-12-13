@@ -13,24 +13,24 @@ const tournamentArtwork = require("../../../../assets/marketing/skillsroom-premi
 
 const trustCards = [
   {
-    eyebrow: "One clear flow",
-    copy: "Room setup, proof, disputes, and final decisions all stay in one place."
+    eyebrow: "One player short?",
+    copy: "A missing player should not end the match. Surge finds someone compatible who is ready now."
   },
   {
-    eyebrow: "Built for real matches",
-    copy: "Made for competitive players, hosts, and communities that want things handled properly."
+    eyebrow: "Reach the right phone",
+    copy: "An urgent offer opens the exact rescue. Availability and offers expire on the server."
   },
   {
-    eyebrow: "Know the vibe",
-    copy: "Explore community updates, winners, and game activity before creating your player profile."
+    eyebrow: "Proof before a reward",
+    copy: "Result images, agreement or review, a locked CoinGecko rate and exact SOL all stay connected."
   }
 ];
 
 const flowSteps = [
-  ["Create or join", "Open a private room, join with a code, or enter a published tournament."],
-  ["Fund clearly", "Wallet balances, manual proof, and locked funds stay separated."],
-  ["Play and prove", "Rules, chat, evidence, result review, and disputes remain attached to the match."],
-  ["Settle fairly", "Clear records make result reviews and payouts easier to follow."]
+  ["Be ready", "Choose your game, platform and region. Availability ends automatically."],
+  ["Rescue a match", "Surge tries free discovery first, then the smallest supported incentive."],
+  ["Play and prove", "Play in your game, then upload the result image. Score and link are optional."],
+  ["See the outcome", "Follow qualification, the locked CoinGecko conversion and exact Solana amount."]
 ] as const;
 
 export function PublicWelcomeScreen() {
@@ -40,10 +40,10 @@ export function PublicWelcomeScreen() {
 
       <ImageBackground source={heroArtwork} imageStyle={styles.heroImage} style={styles.hero}>
         <View style={styles.heroOverlay}>
-          <Badge tone="cyan">Skill-based gaming platform</Badge>
-          <Text style={styles.heroTitle}>Create fair match rooms, join tournaments, and play under clear rules.</Text>
+          <Badge tone="cyan">Competitive liquidity network</Badge>
+          <Text style={styles.heroTitle}>A player is missing. Be the match.</Text>
           <Text style={styles.heroCopy}>
-            Skillsroom gives players and organizers one place to manage rooms, results, disputes, and tournament play without confusing side chats and guesswork.
+            Surge reaches compatible players when a match needs them. Go Ready Now, rescue a seat, and keep the result and reward tied to one clear record.
           </Text>
           <View style={styles.heroActions}>
             <AppButton onPress={() => router.push("/(auth)/register")}>Create account</AppButton>
@@ -64,8 +64,8 @@ export function PublicWelcomeScreen() {
 
       <ImageBackground source={tournamentArtwork} imageStyle={styles.artImage} style={styles.artPanel}>
         <View style={styles.artOverlay}>
-          <FeatureBand icon={<Users size={21} color={colors.cyan} />} title="For players" copy="See open events, winner highlights, community updates, and the format each tournament is using." />
-          <FeatureBand icon={<ShieldCheck size={21} color={colors.cyan} />} title="Behind the scenes" copy="Reviews, funding checks, disputes, and payouts all stay tied to the same room or event." />
+          <FeatureBand icon={<Users size={21} color={colors.cyan} />} title="Find your next match" copy="Radar shows current shortages, games, regions and incentives. Push takes you straight to a compatible offer." />
+          <FeatureBand icon={<ShieldCheck size={21} color={colors.cyan} />} title="Economics with a reason" copy="CoinGecko data controls reward conversion and SOL coverage. Old quotes stay locked when the market moves." />
         </View>
       </ImageBackground>
 
@@ -90,27 +90,20 @@ export function PublicWelcomeScreen() {
       </View>
 
       <View style={styles.capabilityGrid}>
-        <Capability icon={<Swords size={22} color={colors.cyan} />} title="Match rooms" copy="Private matches with rules, entry checks, and evidence." />
-        <Capability icon={<Trophy size={22} color={colors.amber} />} title="Tournaments" copy="Brackets, groups, Swiss events, and winner records." />
-        <Capability icon={<MessageCircle size={22} color={colors.greenDark} />} title="Community" copy="Global chat, game channels, highlights, and updates." />
-        <Capability icon={<WalletCards size={22} color={colors.red} />} title="Wallet" copy="Available, locked, winnings, pending top-ups, and payouts." />
+        <Capability icon={<Swords size={22} color={colors.cyan} />} title="Ready Now" copy="Find matches that fit when you can actually play." />
+        <Capability icon={<Trophy size={22} color={colors.amber} />} title="Event rescue" copy="Fill a missing seat while preserving the event record." />
+        <Capability icon={<MessageCircle size={22} color={colors.greenDark} />} title="Phone-first" copy="Targeted push, rescue QR codes and a timestamped widget." />
+        <Capability icon={<WalletCards size={22} color={colors.red} />} title="Verified wallet" copy="Connect and sign a wallet-control message. Your Skillsroom account stays yours." />
       </View>
 
       <View style={styles.publicPanel}>
-        <Text style={styles.eyebrow}>Look around first</Text>
-        <Text style={styles.sectionTitle}>See Skillsroom in motion</Text>
-        <View style={styles.publicLinks}>
-
-
-
-
-
-
-        </View>
+        <Text style={styles.eyebrow}>DEVNET CHAMPIONSHIP RELEASE</Text>
+        <Text style={styles.sectionTitle}>Try the full rescue journey.</Text>
+        <Text style={styles.finalCopy}>USD figures are reference valuations. New payouts are paused in this release; verified settlement evidence is labeled separately.</Text>
       </View>
 
       <View style={styles.finalCta}>
-        <Text style={styles.finalTitle}>Ready to play under clear rules?</Text>
+        <Text style={styles.finalTitle}>Don’t let one missing player end the match.</Text>
         <Text style={styles.finalCopy}>Create your player profile now, or sign in if you already have a Skillsroom account.</Text>
         <View style={styles.finalActions}>
           <AppButton onPress={() => router.push("/(auth)/register")}>Create account</AppButton>

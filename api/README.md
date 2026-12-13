@@ -1,11 +1,11 @@
-# Skillsroom API
+# Skillsroom Surge API
 
-Backend service for Skillsroom: competitive gaming rooms, evidence review, ledger entries, settlement workflows, and admin operations.
+The championship API combines the mature Skillsroom room/evidence foundation with Surge shortage dispatch, campaign economics, wallet identity and receipts. See the [project README](../README.md) and [operations guide](../docs/championship/OPERATIONS.md) for the current release architecture and explicit devnet/payout policy.
 
-## Phase 0 Commands
+## Checks
 
 ```bash
-npm install
+npm ci
 npm run typecheck
 npm test
 npm run launch:check
@@ -22,11 +22,19 @@ npm run launch:check
 - `src/workers`: launch and operational checks.
 - `docs`: architecture, implementation status, runbooks, risks.
 
-## Optional Email Delivery
+## Email delivery
 
-- In-app notifications are the primary channel.
-- Resend-backed notification email delivery becomes available when `RESEND_API_KEY` and `RESEND_FROM_EMAIL` are set.
-- For production, use a verified sender such as `notifications@skillsroom.xyz` and a monitored reply-to such as `support@skillsroom.xyz`.
+- Production credential registration requires a configured, verified email sender. Set private `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `RESEND_REPLY_TO_EMAIL` references.
+- Verification and reset links use the deployment's own HTTPS landing pages. GET never consumes a token; the explicit form action does.
+- Delivery failure is retryable and never reported as success. An account can already exist after a delivery failure; resend verification instead of registering a duplicate.
+
+## Deploy API and workers
+
+Use a fresh managed database and private S3-compatible proof storage. Build with `npm run build`, package the SQL migrations alongside compiled code, and run `node dist/db/release.js` before starting the API. Do not migrate in every replica's startup.
+
+Start the API with `npm start` / `SERVICE_ROLE=api`. Run `npm run start:worker` / `SERVICE_ROLE=worker` independently. Explicit worker roles handle notifications, dispatch, market ingestion, reconciliation, jobs and scheduling. `/health/live` and `/health/ready` serve different purposes.
+
+Surge mobile push uses the configured Expo/EAS project and its FCM credential. `EXPO_PUSH_ACCESS_TOKEN` is an optional private server reference for enhanced Expo security. The following VAPID notes concern inherited browser chat functionality, not Android Surge invitations.
 
 ## Chat Push Delivery
 
@@ -35,10 +43,4 @@ npm run launch:check
 - Delivery honors each channel's `all`, `mentions`, or `none` preference, the separate DM preference, and the per-channel push toggle.
 - Expired browser subscriptions are disabled automatically after a `404` or `410` response from the push service.
 
-## Phase 0 Status
-
-See `docs/implementation-status.md`.
-
-## Prevention Reference
-
-Before building a new auth-heavy product, review `docs/auth-trust-prevention-playbook.md`.
+Never copy historical private configuration or signers into a new deployment. `.env.example` contains names and placeholders only; actual credentials remain outside Git.

@@ -553,6 +553,8 @@ export type UserGameAccount = {
   id: string;
   user_id: string;
   game_id: string;
+  game_slug?: string;
+  game_name?: string;
   handle: string;
   handle_normalized: string;
   external_uid: string | null;

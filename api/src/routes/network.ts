@@ -16,9 +16,32 @@ import { surgeRewardPayoutService } from "../services/surgeRewardPayoutService.j
 import { networkTrustService } from "../services/network/trustService.js";
 import { requireCampaignAuthority } from "../services/network/networkDb.js";
 import { dbPool } from "../config/db.js";
+import { campaignSettlementService } from "../services/network/campaignSettlementService.js";
+import { settlementEnvelope } from "../services/network/campaignSettlementPolicy.js";
+import { requireAdminStepUp } from "../middleware/requireAdminStepUp.js";
 
 export const networkRouter = Router();
 networkRouter.use(requireAuth);
+networkRouter.get('/settlement/status',asyncHandler(async(req,res)=>{
+  res.json(ok(await campaignSettlementService.statusForUser(req.authUser!.id)));
+}));
+networkRouter.get('/operator/settlement',asyncHandler(async(req,res)=>{
+  await requireNetworkOperator(req.authUser!);
+  const identity=(await dbPool.query('SELECT resource_id FROM network_settlement_runtime_identity WHERE singleton')).rows[0];
+  const controls=(await dbPool.query('SELECT enabled,revision,updated_at FROM network_settlement_controls WHERE singleton')).rows[0];
+  const treasuries=(await dbPool.query('SELECT * FROM network_settlement_treasuries ORDER BY created_at DESC LIMIT 50')).rows;
+  const policies=(await dbPool.query('SELECT * FROM network_campaign_settlement_policies ORDER BY created_at DESC LIMIT 100')).rows;
+  res.json(ok({database_id:identity.resource_id,controls,treasuries,policies}));
+}));
+networkRouter.post('/operator/settlement/treasuries',sensitiveMutationLimiter,requireAdminStepUp,
+  validateRequest({body:z.object({resourceId:z.string().uuid(),address:z.string().min(32).max(44),allowanceLamports:z.number().int().min(1).max(200000000),maxSettlements:z.number().int().min(1).max(20),maxFundingLamports:z.number().int().min(1).max(250000000)}).strict()}),
+  asyncHandler(async(req,res)=>{res.json(ok(await campaignSettlementService.registerTreasury(req.body,req.authUser!)));}));
+networkRouter.post('/operator/settlement/campaigns/:id',sensitiveMutationLimiter,requireAdminStepUp,
+  validateRequest({params:z.object({id:z.string().uuid()}),body:z.object({treasuryId:z.string().uuid(),policy:settlementEnvelope}).strict()}),
+  asyncHandler(async(req,res)=>{res.json(ok(await campaignSettlementService.configure(String(req.params.id),req.body.treasuryId,req.body.policy,req.authUser!)));}));
+networkRouter.post('/operator/settlement/control',sensitiveMutationLimiter,requireAdminStepUp,
+  validateRequest({body:z.object({target:z.enum(['global','campaign','treasury']),id:z.string().min(1).max(64),enabled:z.boolean()}).strict()}),
+  asyncHandler(async(req,res)=>{res.json(ok(await campaignSettlementService.govern(req.body.target,req.body.id,req.body.enabled,req.authUser!)));}));
 networkRouter.get('/push/status',asyncHandler(async(req,res)=>{
   const deliveries=(await dbPool.query("SELECT id,notification_id,state,error_code,created_at,receipt_checked_at FROM mobile_push_deliveries WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20",[req.authUser!.id])).rows;
   const events=(await dbPool.query("SELECT notification_id,event,installation_id,observed_at FROM mobile_push_device_events WHERE user_id=$1 ORDER BY observed_at DESC LIMIT 20",[req.authUser!.id])).rows;

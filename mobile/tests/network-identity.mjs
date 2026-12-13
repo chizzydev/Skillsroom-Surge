@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
 
 const source = await readFile(new URL('../src/features/surge/verified-wallet.ts', import.meta.url), 'utf8')
-function harness() {
+function harness(disconnectAction) {
   const storage = new Map(),
     calls = [],
     exports = {}
@@ -39,7 +39,7 @@ function harness() {
         expires_at: new Date(Date.now() + 3600000).toISOString(),
       }
     }
-    if (path.endsWith('/disconnect')) return { revoked_count: 1 }
+    if (path.endsWith('/disconnect')) return disconnectAction ? disconnectAction() : { revoked_count: 1 }
     throw new Error(`Unexpected endpoint ${path}`)
   }
   const context = {
@@ -104,3 +104,18 @@ assert.equal(switched.challengeCount, 2)
 assert.equal(switched.signCount, 2)
 console.log('NETWORK_WALLET_SECURE_LOST_RESPONSE_RECOVERY=PASS')
 console.log('NETWORK_WALLET_ACCOUNT_SWITCH_AND_DISCONNECT=PASS')
+let completeRevocation
+const revoking = harness(() => new Promise((resolve) => { completeRevocation = resolve }))
+const proofKey = 'skillsroom.network.wallet-proof.v1'
+revoking.storage.set(proofKey, 'previous-owner-proof')
+const pendingRevocation = revoking.load().disconnectVerifiedWallet()
+await new Promise((resolve) => setImmediate(resolve))
+revoking.storage.set(proofKey, 'newer-owner-proof')
+completeRevocation({ revoked_count: 1 })
+await pendingRevocation
+assert.equal(revoking.storage.get(proofKey), 'newer-owner-proof')
+const failedRevocation = harness(async () => { throw new Error('server offline') })
+failedRevocation.storage.set(proofKey, 'stale-proof')
+await assert.rejects(failedRevocation.load().disconnectVerifiedWallet(), /server offline/)
+assert.equal(failedRevocation.storage.has(proofKey), false)
+console.log('NETWORK_WALLET_REVOCATION_FAILURE_AND_NEWER_OWNER_PROOF_FENCE=PASS')

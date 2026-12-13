@@ -21,6 +21,20 @@ type ApiRequestOptions = {
 let authFailureHandler: (() => void) | null = null
 let activeRefreshRequest: Promise<string | null> | null = null
 
+export async function boundedApiFetch(input: string, options: RequestInit = {}, timeoutMs = 20000) {
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (options.signal?.aborted) cancel()
+  else options.signal?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(cancel, timeoutMs)
+  try {
+    return await fetch(input, { ...options, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', cancel)
+  }
+}
+
 export function setAuthFailureHandler(handler: (() => void) | null) {
   authFailureHandler = handler
 }
@@ -82,7 +96,7 @@ async function requestFreshAccessToken() {
 
   let response: Response
   try {
-    response = await fetch(`${env.apiBaseUrl}/auth/refresh`, {
+    response = await boundedApiFetch(`${env.apiBaseUrl}/auth/refresh`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -159,7 +173,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   let response: Response
   try {
-    response = await fetch(`${env.apiBaseUrl}${path}`, {
+    response = await boundedApiFetch(`${env.apiBaseUrl}${path}`, {
       method,
       signal: options.signal,
       headers,

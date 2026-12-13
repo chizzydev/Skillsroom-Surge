@@ -25,6 +25,7 @@ import { createSurgeRewardQuoteService } from "../surgeRewardQuoteService.js";
 import { createSurgeRewardPayoutService } from "../surgeRewardPayoutService.js";
 import { DEVNET_GENESIS } from "../surgeSolanaNetwork.js";
 import { projectionService } from "./projectionService.js";
+import { tournamentService } from "../tournamentService.js";
 async function fixture() {
   const f = await economicFixture();
   await dbPool.query("UPDATE surge_offers SET status='expired' WHERE id=$1", [
@@ -123,6 +124,44 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)(
   "isolated event substitute rescue",
   () => {
     beforeAll(assertE5dDatabase);
+    it.each([true, false])("builds rescue-compatible events through normal registration and room linkage (opt-in=%s)", async (optIn) => {
+      const f = await fixture();
+      await dbPool.query("UPDATE match_rooms SET status='cancelled' WHERE id=$1", [f.room.id]);
+      await readyActor(f.a, f.game.id);
+      await readyActor(f.b, f.game.id);
+      const startsAt = new Date(Date.now() - 60000);
+      const t = await tournamentService.create({
+        actor:f.reviewer,title:"Synthetic normal-path event rescue",gameSlug:f.game.slug,rulesetSlug:f.ruleset.slug,
+        format:"round_robin",entryType:"solo",feeMode:"free",scoringMode:"match_win_loss",prizeDistributionMode:"winner_take_all",
+        currency:"NGN",entryFeeAmountMinor:0,sponsoredPrizePoolMinor:0,guaranteedPrizePoolMinor:0,commissionBps:0,
+        minEntries:2,maxEntries:2,teamSizeMin:1,teamSizeMax:1,startsAt,settings:{allow_substitutes:optIn},
+      });
+      await tournamentService.transition({tournamentId:t.id,toStatus:"registration_open",actor:f.reviewer,reason:"Synthetic normal registration"});
+      const entries=[];
+      for (const actor of [f.a,f.b]) {
+        entries.push((await tournamentService.register({tournamentId:t.id,actor})).entry.id);
+        await tournamentService.checkIn({tournamentId:t.id,actor});
+      }
+      await tournamentService.transition({tournamentId:t.id,toStatus:"registration_locked",actor:f.reviewer,reason:"Synthetic entrants checked in"});
+      await tournamentService.seed({tournamentId:t.id,actor:f.reviewer,mode:"manual",entryIds:entries,reason:"Normal seed path"});
+      await tournamentService.generateStructure({tournamentId:t.id,actor:f.reviewer,force:false,reason:"Normal structure path"});
+      const linked=await tournamentService.linkMatchRooms({tournamentId:t.id,actor:f.reviewer,reason:"Normal room linkage"});
+      expect(linked.linked).toBe(1);
+      const roomId=linked.rooms[0]!.match_room_id;
+      const match=(await dbPool.query("SELECT * FROM tournament_matches WHERE match_room_id=$1",[roomId])).rows[0];
+      const room=(await dbPool.query("SELECT * FROM match_rooms WHERE id=$1",[roomId])).rows[0];
+      expect(new Date(match.scheduled_at).getTime()).toBe(startsAt.getTime());
+      expect(room.status).toBe(optIn?"funded":"active");
+      expect(match.status).toBe(optIn?"room_open":"active");
+      if (optIn) {
+        await matchRoomService.checkInTournamentMatch(roomId,f.a);
+        await expect(matchRoomService.startPlay(roomId,f.a)).rejects.toMatchObject({code:"TOURNAMENT_MATCH_CHECK_IN_REQUIRED"});
+        const vacancy=await service.open(match.id,f.c.id,f.reviewer,2);
+        expect(vacancy.original_room_id).toBe(roomId);
+        expect(vacancy.original_user_id).toBe(f.b.id);
+        expect(vacancy.status).toBe("open");
+      } else await expect(service.open(match.id,f.c.id,f.reviewer,2)).rejects.toMatchObject({code:"NETWORK_EVENT_INELIGIBLE"});
+    });
     afterAll(async () => {
       await dbPool.end();
     });

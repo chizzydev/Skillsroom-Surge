@@ -111,6 +111,7 @@ export type SurgeMe = {
   demands: SurgeDemand[]
   qualifications: SurgeParticipationQualification[]
   reward_entitlements: SurgeRewardEntitlement[]
+  autonomous_settlements?: {entitlement_id:string;state:string|null;reason:string|null}[]
 }
 
 export const getSurgeMe = () => apiRequest<SurgeMe>('/surge/me')

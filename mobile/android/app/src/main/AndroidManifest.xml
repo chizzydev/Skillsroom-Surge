@@ -38,8 +38,8 @@
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
-        <data android:scheme="skillsroom-surge"/>
-        <data android:scheme="exp+skillsroom-surge"/>
+        <data android:scheme="@string/surge_app_scheme"/>
+        <data android:scheme="@string/surge_expo_scheme"/>
       </intent-filter>
     </activity>
   </application>

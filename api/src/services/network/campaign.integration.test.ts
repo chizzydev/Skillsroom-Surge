@@ -679,6 +679,22 @@ describe.skipIf(!process.env.E5D_TEST_DATABASE_URL)(
       );
       const receipt = await projectionService.receipt(f.s.id, f.b);
       expect(receipt.entitlements[0].reward_lamports).toBe("5000000");
+      expect(receipt.entitlements[0].fee_lamports).toBeNull();
+      const signature = rs[0]!.entitlement.transaction_signature;
+      for (const [observedSignature, commitment, fee] of [
+        [signature, "confirmed", 6000],
+        [signature, "finalized", 5000],
+        ["unrelated-synthetic-signature", "finalized", 9999],
+      ] as const) {
+        await dbPool.query(
+          `INSERT INTO network_chain_receipts(entitlement_id,transaction_signature,chain,slot,commitment,reward_lamports,bootstrap_lamports,fee_lamports,payer,recipient)
+           VALUES($1,$2,'solana:devnet',1,$3,5000000,0,$4,'synthetic-payer','synthetic-recipient')`,
+          [f.e.id, observedSignature, commitment, fee],
+        );
+      }
+      const observed = await projectionService.receipt(f.s.id, f.b);
+      expect(observed.entitlements[0].fee_lamports).toBe("5000");
+      expect(observed.entitlements[0].transaction_signature).toBe(signature);
       expect(JSON.stringify(receipt)).not.toContain(
         "payout_raw_transaction_base64",
       );

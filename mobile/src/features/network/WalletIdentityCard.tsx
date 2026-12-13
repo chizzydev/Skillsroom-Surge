@@ -10,6 +10,7 @@ import { FormNotice } from '../../components/ui/FormNotice'
 import { useAuthStore } from '../../store/auth-store'
 import { runWalletOperation } from '../surge/wallet-operation'
 import { disconnectVerifiedWallet, verifySelectedWallet } from '../surge/verified-wallet'
+import { revokeWalletSession } from '../surge/wallet-revocation'
 import { networkStyles as s } from './network-ui'
 import { useClock, useLiveNetwork } from './use-live-network'
 
@@ -121,23 +122,30 @@ export function WalletIdentityCard() {
   }
   async function disconnect() {
     if (!userId || busy) return
+    const token = wallet.store.$authToken.get()
     setBusy(true)
     setNotice(null)
     try {
-      await runWalletOperation(userId, 'disconnect', async () => {
-        await disconnectVerifiedWallet()
-        await seeker()
-          .then((s) => s.disconnect())
-          .catch(() => {})
-        const token = wallet.store.$authToken.get()
-        if (token)
-          await transact(async (session) => {
-            await session.deauthorize({ auth_token: token })
-          })
-        await wallet.disconnect()
-      })
+      const outcome = await runWalletOperation(userId, 'disconnect', () => revokeWalletSession({
+        revokeServer: disconnectVerifiedWallet,
+        deauthorizeWallet: async () => {
+          await seeker()
+            .then((s) => s.disconnect())
+            .catch(() => {})
+          if (token)
+            await transact(async (session) => {
+              await session.deauthorize({ auth_token: token })
+            })
+        },
+        clearLocalWallet: async () => {
+          if (useAuthStore.getState().user?.id === userId && wallet.store.$authToken.get() === token)
+            await wallet.disconnect()
+        },
+      }))
       await Promise.all([q.refetch(), seekerStatus.refetch()])
-      setNotice('Wallet authorization revoked. Connect another account whenever you are ready.')
+      setNotice(outcome.walletCleanupComplete
+        ? 'Wallet authorization revoked. Connect another account whenever you are ready.'
+        : 'Skillsroom authorization revoked and local wallet connection cleared. Wallet-side cleanup did not finish; reconnect to choose an account.')
     } catch (e) {
       await Promise.all([q.refetch(), seekerStatus.refetch()])
       setNotice(plainApiError(e, 'Server authorization is checked before every payout. Retry wallet deauthorization.'))

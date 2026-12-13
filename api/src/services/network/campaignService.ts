@@ -17,6 +17,7 @@ import {
   type CohortEvidence,
 } from "./networkPolicy.js";
 import { marketTreasuryService } from "./marketTreasuryService.js";
+import { settlementFence } from "./campaignSettlementService.js";
 
 import type { CampaignPolicy } from "../../../../packages/contracts/network-v1.js";
 export type CampaignInput = CampaignPolicy;
@@ -117,6 +118,7 @@ export const campaignService = {
     request: string,
   ) {
     return networkTransaction(async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [settlementFence]);
       await db.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('network-command:' || $1::text,0))",
         [request],
@@ -519,6 +521,8 @@ export const campaignService = {
             db,
             BigInt(decision.amount),
             BigInt(c.fee_bootstrap_reserve_lamports),
+            (await db.query(`SELECT t.address FROM network_campaign_settlement_policies p
+              JOIN network_settlement_treasuries t ON t.id=p.treasury_id WHERE p.campaign_id=$1`,[c.id])).rows[0]?.address ?? process.env.NETWORK_E5_TREASURY_ADDRESS,
           );
         } catch (e) {
           return skip("market_or_payer_unavailable", {

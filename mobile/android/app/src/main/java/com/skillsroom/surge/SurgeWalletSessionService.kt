@@ -82,7 +82,8 @@ class SurgeWalletSessionService : Service() {
             }
             val evidenceRoom = intent?.getStringExtra("evidence_room")
             val evidence = evidenceRoom != null && evidenceRoom.matches(Regex("[0-9a-fA-F-]{36}"))
-            val returnUri = if (evidence) "skillsroom-surge://match-results?room=$evidenceRoom" else "skillsroom-surge://surge"
+            val scheme = getString(R.string.surge_app_scheme)
+            val returnUri = if (evidence) "$scheme://match-results?room=$evidenceRoom" else "$scheme://surge"
             val returnIntent = Intent(Intent.ACTION_VIEW, Uri.parse(returnUri))
                 .setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val pending = PendingIntent.getActivity(this, 0, returnIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

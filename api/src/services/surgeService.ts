@@ -104,7 +104,7 @@ export const surgeService = {
 
   me: async (actor: AuthenticatedUser) => {
     await surgeQueries.expireStale();
-    const [readyWindow, offers, demands, qualifications, rewardEntitlements, assignments] = await Promise.all([
+    const [readyWindow, offers, demands, qualifications, rewardEntitlements, assignments, autonomousSettlements] = await Promise.all([
       surgeQueries.currentReadyWindow(actor.id),
       surgeQueries.listMyOffers(actor.id),
       surgeQueries.listMyDemands(actor.id),
@@ -117,6 +117,11 @@ export const surgeService = {
         ORDER BY r.id LIMIT 20`,
         [actor.id],
       ),
+      dbPool.query(`SELECT e.id entitlement_id,j.state,j.reason FROM surge_reward_entitlements e
+        JOIN network_reservations r ON r.entitlement_id=e.id
+        JOIN network_campaign_settlement_policies p ON p.campaign_id=r.campaign_id
+        LEFT JOIN network_settlement_jobs j ON j.entitlement_id=e.id
+        WHERE e.recipient_user_id=$1`,[actor.id]),
     ]);
     return {
       ready_window: readyWindow,
@@ -125,6 +130,7 @@ export const surgeService = {
       qualifications,
       reward_entitlements: rewardEntitlements,
       assignments: assignments.rows,
+      autonomous_settlements: autonomousSettlements.rows,
     };
   },
 

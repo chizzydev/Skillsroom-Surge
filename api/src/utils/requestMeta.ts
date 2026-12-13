@@ -2,8 +2,8 @@ import type { Request } from "express";
 import type { AuthAttemptContext } from "../types/auth.js";
 
 export function getClientIp(req: Request) {
-  const forwardedFor = req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwardedFor || req.header("x-real-ip") || req.ip || undefined;
+  // Express resolves only the configured trusted proxy hops. Raw client headers are not authority.
+  return req.ip || req.socket.remoteAddress || undefined;
 }
 
 export function buildRequestContext(req: Request): AuthAttemptContext {
@@ -12,6 +12,6 @@ export function buildRequestContext(req: Request): AuthAttemptContext {
     ipAddress: getClientIp(req),
     userAgent: req.header("user-agent") || undefined,
     method: req.method,
-    path: req.originalUrl || req.path
+    path: req.originalUrl || req.path,
   };
 }

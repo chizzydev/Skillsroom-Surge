@@ -198,12 +198,15 @@ export const projectionService = {
     ).rows;
     const entitlements = (
       await dbPool.query(
-        "SELECT * FROM surge_reward_entitlements WHERE match_room_id=$1 ORDER BY created_at",
+        `SELECT e.*,(SELECT r.fee_lamports FROM network_chain_receipts r
+          WHERE r.entitlement_id=e.id AND r.transaction_signature=e.transaction_signature
+          ORDER BY (r.commitment='finalized') DESC,r.observed_at DESC LIMIT 1) observed_fee_lamports
+         FROM surge_reward_entitlements e WHERE e.match_room_id=$1 ORDER BY e.created_at`,
         [s.match_room_id],
       )
     ).rows.map((e) => ({
       ...publicSurgeEntitlement(e),
-      fee_lamports: e.metadata.payout_fee_lamports ?? null,
+      fee_lamports: e.observed_fee_lamports ?? e.metadata.payout_fee_lamports ?? null,
       bootstrap_lamports: e.metadata.payout_bootstrap_lamports ?? 0,
       confirmation: e.metadata.payout_confirmed_commitment ?? "not_observed",
       reference_valuation_only: true,

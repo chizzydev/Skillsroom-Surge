@@ -1,6 +1,6 @@
 # Skillsroom Surge API
 
-The championship API combines the mature Skillsroom room/evidence foundation with Surge shortage dispatch, campaign economics, wallet identity and receipts. See the [project README](../README.md) and [operations guide](../docs/championship/OPERATIONS.md) for the current release architecture and explicit devnet/payout policy.
+The Skillsroom Surge API handles player accounts, match and event rescue, image evidence, campaign economics, verified wallet identity and reward receipts. See the [project README](../README.md) and [operations guide](../docs/championship/OPERATIONS.md) for the current release architecture and explicit devnet/payout policy.
 
 ## Checks
 

@@ -1,5 +1,7 @@
-# Infrastructure boundary
+# Deployment infrastructure
 
-Deployment source belongs here in later gates: separate API and workers, managed PostgreSQL backup/PITR, private proof storage, centralized market ingestion, isolated server signer, durable push and reconciliation.
+`release/Dockerfile` builds the hosted Skillsroom Surge API image. Separate API, business-worker and payout-worker services share the versioned PostgreSQL schema. Evidence objects are private; market ingestion and notifications run in background workers. Only the payout worker receives the settlement signer through a private production secret.
 
-E5A recovery established the separate development PostgreSQL cluster at infra/postgres-e5/data and restored skillsroom_surge_e5_dev. Its data files are ignored and must never be staged. Both recovery clusters were returned stopped. Final closure uses offline evidence only and starts no service, build or migration. See docs/runbooks/DATABASE-BOUNDARY.md for the immutable witness boundary.
+See [deployment and operations](../docs/championship/OPERATIONS.md) and the [root setup guide](../README.md#run-from-source).
+
+Local database data, credentials, proof archives and signing material are excluded from Git.

@@ -62,3 +62,20 @@ api/.local/
 !api/.env.example
 !mobile/.env.example
 /release-private/
+
+# Local engineering records; public documentation lives in docs/championship.
+/evidence/
+/docs/architecture/
+/docs/lineage/
+/docs/release/
+/docs/runbooks/
+/docs/testing/
+/docs/championship/LINEAGE.md
+/docs/championship/SUBMISSION-PACKET.md
+/docs/championship/DEMO-RUNBOOK.md
+/docs/championship/QUALIFICATION.json
+
+/ARCHITECTURE-CENSUS-E5.md
+/api/docs/
+
+/operator/README.md

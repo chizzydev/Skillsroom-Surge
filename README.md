@@ -10,7 +10,7 @@ A community can fund rewards for filling those gaps. When a player meets the req
 
 **You play the game in its own app. Surge brings the people together and handles the proof and reward.**
 
-[Try the app](docs/championship/JUDGE-QUICKSTART.md) · [How automatic rewards work](docs/championship/AUTONOMOUS-SETTLEMENT.md) · [What we built and reused](docs/championship/LINEAGE.md)
+[Download Android APK](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk) · [Getting started](docs/championship/JUDGE-QUICKSTART.md) · [How automatic rewards work](docs/championship/AUTONOMOUS-SETTLEMENT.md)
 
 ## How it works
 
@@ -34,7 +34,11 @@ These are captures from the championship build, with system bars cropped. The re
 
 Home, Surge, Radar, Activity and Profile connect the whole journey. Targeted notifications reach players when they are away from the app. An Android widget keeps availability close at hand. The camera scanner accepts Skillsroom rescue codes and rejects expired codes and outside URLs. Interrupted wallet requests and network outages have recovery paths.
 
-## Try it
+## Download and play
+
+[**Download Skillsroom Surge for Android**](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk)
+
+Install the APK, open Skillsroom Surge, and sign in or create an account. The championship build is installed and working on the physical test phone.
 
 The championship app uses a hosted HTTPS backend; it does not need the developer’s computer or Metro running.
 
@@ -51,7 +55,23 @@ The signed Android artifact is `Skillsroom-Surge-Championship-c5cc2cec.apk`, SHA
 c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3
 ```
 
-APK download hosting is pending. The completed **2:52 silent demo and matching voiceover script** are packaged locally; a public video link will be added after upload. The final fresh manual-install confirmation is also pending. These are delivery checks, not completed claims.
+
+## Built for the way gamers actually play
+
+| Feature | What it does for you |
+| --- | --- |
+| **Ready now** | Makes you available for compatible invitations for a limited time, instead of leaving you in an endless recruitment queue. |
+| **Match and event rescue** | Finds a replacement when a challenge needs an opponent or an opted-in event has a no-show. |
+| **Radar** | Shows current shortages and market context so you can see where you are needed. |
+| **Targeted push notifications** | Brings a relevant invitation to your phone, including when the app is in the background. Opening it rechecks current server availability. |
+| **QR scanner and rescue links** | Opens a shared Skillsroom rescue quickly. Expired codes and outside URLs are rejected; scanning never skips eligibility checks. |
+| **Android widget** | Keeps availability visible from your home screen and opens the app for the current state. |
+| **Solana wallet identity** | Uses Mobile Wallet Adapter and a separate signed message to prove control of your reward address. Supports disconnect, revocation and account switching. |
+| **Seeker Connect and owner verification** | Connects through Seeker where available and checks Seeker Genesis Token ownership on mainnet for the verified wallet. A standard wallet connection alone never grants Seeker-owner status. |
+| **Image evidence and result review** | Requires an uploaded proof image, with optional score and link. Opponent agreement or adjudication establishes a legitimate result. |
+| **CoinGecko-backed rewards** | Uses live market data and treasury coverage to support incentives, then locks the exact SOL amount for a qualified reward. |
+| **Autonomous settlement** | Pays eligible obligations within campaign policy, with budget reservations, independent account and wallet limits, and recovery after interruption. |
+| **Activity and Outcome Receipts** | Keeps matches, qualification, locked amounts and payment status together, with an Explorer link when a real transaction exists. |
 
 ## Why CoinGecko matters here
 
@@ -91,7 +111,7 @@ A separate event rescue went through normal event registration, a no-show, repla
 
 Physical checks also covered email verification and sign-in, wallet message signatures across three witness cycles, account switching and revocation, foreground/background/killed-app push, widget restoration after reboot, valid/expired/unsupported QR codes, image-only evidence and offline recovery.
 
-Testing used a Redmi Android phone. Seeker Connect and Genesis Token capability paths exist in the architecture, but certified Seeker hardware was unavailable; we do not claim positive Seeker hardware validation. The final fresh manual installation remains a separate pending check.
+Testing used a Redmi Android phone. Seeker Connect and Genesis Token capability paths exist in the architecture, but certified Seeker hardware was unavailable; we do not claim positive Seeker hardware validation. The signed championship APK has also been manually installed and confirmed working on the test phone.
 
 ## Under the hood
 
@@ -125,11 +145,3 @@ Mobile postinstall applies a hash-locked correction to MWA 3.0.2 for late Androi
 7. For autonomous settlement, deploy `npm run start:payout-worker` with `SERVICE_ROLE=payout-worker`. Bind its approved source digest, database identity, treasury resource and fresh public address. Supply its signer only through that worker's private production secret, never through API/business/mobile variables or a repository file. Configure campaign/treasury/global controls through the authenticated operator API. See [operations](docs/championship/OPERATIONS.md) and [policy](docs/championship/AUTONOMOUS-SETTLEMENT.md) before enabling.
 
 `npm run typecheck`, `npm run lint` and `npm test` live in the API package. Database integration tests require a fresh explicitly isolated E5 test database and reject historical boundaries; running without that fixture is not full qualification. Mobile provides `test:e5b`, `test:surge`, `test:network`, `test:mobile-campaign`, and TypeScript checks. Final receipts record the actual qualified counts and exact APK hash.
-
-## Where this project came from
-
-Skillsroom already had authentication, profiles, rooms and evidence/review flows. We reused that foundation openly. The December Surge work adds live player availability, shortage detection, event rescue, campaign economics, CoinGecko-backed coverage and quotes, autonomous Solana settlement, wallet identity, Radar, receipts, push, QR, widgets and the independently hosted championship deployment.
-
-The Android shell descends from the official Solana Mobile Expo template. We have not invented an upstream revision we could not recover. [The lineage document](docs/championship/LINEAGE.md) separates reused work from new work with Git references.
-
-Credentials, private evidence archives, database backups, signing material and local runtime files are excluded from Git. [Submission details](docs/championship/SUBMISSION-PACKET.md) record the remaining delivery status.

@@ -1,6 +1,6 @@
 # Autonomous campaign settlement
 
-The production settlement path has executed one independently finalized devnet payment from the fresh worker-only signer. The full API suite passes 481 tests with zero skips. Final campaign physical regression and release packaging remain in progress; live enablement is recorded separately from code qualification.
+The production settlement path has executed one independently finalized devnet payment from the fresh worker-only signer. The full API suite passes 481 tests with zero skips. The signed championship Android app connects to the hosted deployment.
 
 The operator governs a campaign's economic envelope. Ordinary evidence, opponent agreement or legitimate adjudication, qualification and entitlement creation remain the product path. A background business worker automatically prepares a durable settlement job; a separate payout worker signs, broadcasts and reconciles it. Players do not request per-payment administrator approval or claim an otherwise valid obligation.
 

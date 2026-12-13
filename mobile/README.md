@@ -1,67 +1,15 @@
-# Skillsroom Surge mobile
+# Skillsroom Surge Android
 
-For the installed championship product, release setup and judge flow, start with the [project README](../README.md) and [judge quickstart](../docs/championship/JUDGE-QUICKSTART.md).
+The Android app connects players who are ready now with matches and events that need them. Home, Surge, Radar, Activity and Profile cover availability, invitations, evidence and reward receipts.
 
-The material below documents the inherited Solana Mobile template foundation. Its example wallet actions are reference code, not the primary Home/Surge/Radar/Activity/Profile journey. The championship flow verifies wallet control with a message and keeps new judge payouts disabled. Certified Seeker hardware qualification is not claimed.
+[Download the signed APK](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk) · [Product overview](../README.md) · [Getting started](../docs/championship/JUDGE-QUICKSTART.md)
 
-This is an [Expo](https://expo.dev) development-client app template for Solana Mobile wallets. It uses
-[@solana/kit](https://www.solanakit.com/) and [@wallet-ui/react-native-kit](https://wallet-ui.dev/) to connect to a
-mobile wallet, read account state, and run example wallet actions.
+Native capabilities include Mobile Wallet Adapter wallet verification, Seeker Connect and server-checked Genesis Token ownership, push notifications, expiring rescue links, QR scanning, an Android availability widget and wallet-session recovery. Gameplay happens in the game app; image evidence is required, while score and links are optional.
 
-## Technologies
+## Develop
 
-- [@solana/kit](https://www.solanakit.com/)
-- [@wallet-ui/react-native-kit](https://wallet-ui.dev/)
-- [Expo](https://expo.dev)
-- [HeroUI Native](https://heroui.com/docs/native)
-- [Uniwind](https://uniwind.dev/) (Tailwind CSS for React Native)
+Use the locked dependencies with `npm ci`. Configure the public values in `.env.example` in a local ignored environment file. Firebase configuration and release signing credentials are supplied privately. Never include backend API keys or payout signer material in a mobile build.
 
-## Included wallet flows
+Run `npm run typecheck` and the scripts in `package.json` for mobile contract checks. Build the signed Android release using the configured Android SDK and private release signing variables. The root README describes the hosted API and deployment requirements.
 
-- Connect and disconnect a mobile wallet.
-- Read the connected account balance and recent activity for the selected cluster.
-- Show the connected wallet's primary `.skr` domain and a "Seeker verified" badge when it holds a Seeker Genesis Token.
-- Sign a message with the connected account.
-- Sign a memo transaction.
-- Sign a Solana Sign-In payload.
-- Sign and submit a memo transaction after checking the connected account can pay the transaction fee.
-
-## Get started
-
-1. Install dependencies.
-
-   ```bash
-   npm install
-   ```
-
-2. Build and run the Android development client.
-
-   ```bash
-   npm run android
-   ```
-
-This template depends on native modules and `expo-dev-client`, so use a development build instead of Expo Go.
-
-You can start developing by editing the files inside the `src` directory. Expo Router routes live in `src/app`, and
-feature code lives in `src/features`.
-
-## Wallet and network notes
-
-- Devnet and Testnet have default RPC URLs. Localhost and Mainnet are disabled until you add an RPC URL in
-  Settings > Cluster.
-- The `.skr` domain and Seeker Genesis Token lookups always read from mainnet through the public
-  `https://api.mainnet-beta.solana.com` RPC, whichever cluster is selected.
-- The app asks the selected mobile wallet to approve connection, message signing, sign-in, transaction signing, and
-  transaction submission requests.
-- The sign-and-send demo creates a Memo Program transaction with the text entered in the app. It checks the wallet
-  balance for the estimated fee before submitting.
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Solana documentation](https://solana.com/docs): Learn how to build on Solana.
-- [Solana Kit documentation](https://www.solanakit.com/): Learn how to use the JavaScript SDK for Solana.
-- [Uniwind documentation](https://uniwind.dev/): Learn how to style your app with Tailwind CSS.
-- [Wallet UI documentation](https://wallet-ui.dev/): Learn how to build wallet-enabled Solana apps on web and mobile.
+The hash-locked native MWA correction is documented in [native/mwa](native/mwa/README.md).

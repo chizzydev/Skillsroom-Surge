@@ -1,19 +1,23 @@
-# Solana dApp Store preparation
+# Solana dApp Store listing kit
 
-## Release identity
+The prepared listing copy and artwork are in this folder. The public GitHub repository is the project website; the signed APK is linked from the README and release page.
 
-- Android package: `com.skillsroom.surge.championship`
+## Release checks
+
+- Package: `com.skillsroom.surge.championship`
 - Version: `1.0.0` (`versionCode` 100)
 - APK: [Download the signed release](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk)
-- SHA-256: `c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3`
+- APK size: 132,328,501 bytes; includes `arm64-v8a`; SHA-256: `c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3`
 - Network: Solana devnet
+- Store assets: opaque 512×512 icon, 1200×600 banner, and four matching 1080×1920 screenshots
+- Listing short description is within the current 50-character limit
 
-The APK is signed and its identity matches the championship application ID. Four real app screenshots, store descriptions and release notes are prepared in `listing.json`.
+The APK package ID, version, native ABI and digest were checked against the local release APK. The store asset dimensions and file sizes were checked against the current Solana Mobile listing guidelines.
 
-## Before publisher portal submission
+## Owner items for the publisher portal
 
-The official publisher process requires publisher account and app listing setup. The owner still needs to provide or approve a public privacy policy and confirm the copyright text. No project-wide license has been selected, so the store listing must not invent a license URL. Store support is currently directed to the public GitHub issue page. Review the publisher policy and listing requirements, then enter the prepared metadata in the portal.
+The portal needs public HTTPS terms of service and privacy policy pages, plus a support email and contact email. Add the approved URLs and public email addresses to `listing.json` after those are established. Confirm the copyright line before filling it in. No project-wide license has been selected, so `licenseUrl` remains empty and the repository root has no added license.
 
-No publisher NFT was minted, no mainnet SOL was spent, and no app was submitted or published.
+The publisher also needs to complete the publisher profile and identity review (KYC for an individual or KYB for an organization) and connect the wallet used for publishing. Those steps require the owner’s account and legal choices; no policy text or contact identity is invented here.
 
-References: [Solana Mobile dApp Store overview](https://docs.solanamobile.com/dapp-store/intro), [submit a new app](https://docs.solanamobile.com/dapp-store/submit-new-app), [listing page guidelines](https://docs.solanamobile.com/dapp-store/listing-page-guidelines), [publisher policy](https://docs.solanamobile.com/dapp-store/publisher-policy).
+See the current [submission guide](https://docs.solanamobile.com/dapp-store/submit-new-app), [listing guidelines](https://docs.solanamobile.com/dapp-store/listing-page-guidelines), and [publisher policy](https://docs.solanamobile.com/dapp-store/publisher-policy).

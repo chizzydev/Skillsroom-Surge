@@ -1,0 +1,25 @@
+{
+  "name": "Skillsroom Surge",
+  "applicationId": "com.skillsroom.surge.championship",
+  "versionName": "1.0.0",
+  "versionCode": 100,
+  "apk": "https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk",
+  "apkSha256": "c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3",
+  "network": "Solana devnet",
+  "shortDescription": "Find ready players and rescue short-handed matches and events.",
+  "longDescription": "Skillsroom Surge helps competitive players find the right people at the right time. Set a short Ready now window, receive compatible match or event rescue invitations, and follow evidence, qualification and reward status in one native Android app. Scan Skillsroom rescue QR codes, receive targeted notifications, and keep availability close with the home-screen widget. Mobile Wallet Adapter verifies wallet control. CoinGecko market data supports incentive admission and locks the exact devnet SOL reward amount. Eligible rewards settle automatically within campaign budgets and account and wallet limits. Cash deposits and paid game entry are disabled.",
+  "releaseNotes": "Championship release: live player availability, match and event rescue, push and QR entry, image-backed result review, CoinGecko market-aware rewards, verified wallet identity and bounded automatic Solana devnet settlement.",
+  "screenshots": [
+    "../assets/home.png",
+    "../assets/invitation.png",
+    "../assets/market.png",
+    "../assets/locked-outcome.png"
+  ],
+  "icon": "../../../mobile/assets/images/icon.png",
+  "supportUrl": "https://github.com/chizzydev/Skillsroom-Surge/issues",
+  "websiteUrl": "https://github.com/chizzydev/Skillsroom-Surge",
+  "privacyPolicy": "OWNER_ACTION_REQUIRED",
+  "licenseUrl": "NO_PROJECT_WIDE_LICENSE_SELECTED",
+  "copyright": "OWNER_CONFIRMATION_REQUIRED",
+  "publication": "NOT_PERFORMED"
+}

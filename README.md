@@ -49,7 +49,7 @@ The championship app uses a hosted HTTPS backend; it does not need the developer
 
 [Full walkthrough and troubleshooting](docs/championship/JUDGE-QUICKSTART.md) · [Live API health](https://surge-api-production-a90b5e68.up.railway.app/health/live)
 
-The signed Android artifact is `Skillsroom-Surge-Championship-c5cc2cec.apk`, SHA-256:
+The signed Android artifact is available from the download link above. Its SHA-256 is:
 
 ```text
 c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3
@@ -73,7 +73,7 @@ c5cc2cec9154e9fec29474b269ae566cd3ebbd281010e45756efc1d2265276a3
 | **Autonomous settlement** | Pays eligible obligations within campaign policy, with budget reservations, independent account and wallet limits, and recovery after interruption. |
 | **Activity and Outcome Receipts** | Keeps matches, qualification, locked amounts and payment status together, with an Explorer link when a real transaction exists. |
 
-## Why CoinGecko matters here
+## How CoinGecko API is used
 
 A reward may be promised as a **$0.50 reference value**, but it is paid in devnet SOL. Surge needs a trustworthy conversion and enough treasury coverage to support that promise.
 
@@ -82,6 +82,14 @@ Real CoinGecko SOL/USD data helps decide whether an incentive can be offered. Th
 Stale or unsafe market data holds settlement. If the full reward exceeds the safety ceiling, Surge holds it and explains why; it never quietly cuts the player’s reward to fit.
 
 **Data provided by [CoinGecko](https://www.coingecko.com/).** The API key stays on the server.
+
+## How Solana Mobile is used
+
+Skillsroom Surge is a native Android app built from the official Solana Mobile Expo template. It uses Mobile Wallet Adapter to connect the player’s wallet, then asks the wallet to sign a separate control message. Our server verifies that signature and binds the verified address as the reward destination. Connecting a wallet alone never authorizes a reward.
+
+A dedicated server worker sends qualified rewards on Solana devnet in exact lamports. The Outcome Receipt shows the locked amount, transaction signature and finality. Wallet cancellation, interrupted app returns, disconnection and authorization revocation have recovery paths.
+
+Where available, Seeker Connect offers the Seeker wallet path, while a separate server check verifies Seeker Genesis Token ownership for the connected wallet. The app also uses native Android push notifications, camera QR scanning, deep links, secure wallet handoff and a home-screen availability widget.
 
 ## Automatic rewards, with firm limits
 
@@ -113,6 +121,10 @@ Physical checks also covered email verification and sign-in, wallet message sign
 
 Testing used a Redmi Android phone. Seeker Connect and Genesis Token capability paths exist in the architecture, but certified Seeker hardware was unavailable; we do not claim positive Seeker hardware validation. The signed championship APK has also been manually installed and confirmed working on the test phone.
 
+## Built during Long Tail
+
+Skillsroom Surge is a separate project created from scratch during the Long Tail hackathon. It draws on an earlier idea I had explored: helping competitive players find the right people at the right time. Long Tail made it possible to reimagine that problem as a mobile competitive-liquidity network, using Solana Mobile for wallet identity and settlement and CoinGecko for market-aware reward economics.
+
 ## Under the hood
 
 ```mermaid
@@ -136,7 +148,7 @@ Use Node 24, PostgreSQL 17+, the Android SDK/JDK supported by this Expo project,
 
 Mobile postinstall applies a hash-locked correction to MWA 3.0.2 for late Android results crossing between connection and signature associations. Gradle refuses uncorrected or unknown native source. [The correction and compiled regression tests](mobile/native/mwa/README.md) retain the existing provider and release each association's background task independently.
 
-1. Copy each `.env.example` to a local ignored environment file and supply your own resources. Mobile values are public configuration; backend credentials belong only in private server variables.
+1. Start with [api/.env.example](api/.env.example) and [mobile/.env.example](mobile/.env.example); copy them to local ignored environment files and supply your own resources. Mobile values are public configuration; backend credentials belong only in private server variables.
 2. For the production profile, provision a fresh managed database, private S3-compatible bucket, CoinGecko Pro key, email sender and devnet public treasury. Start settlement disabled and qualify the economic controls before funding or enablement. Supply random auth/admin/media/metrics secrets and a private bootstrap password. Configure the actual number of trusted proxy hops.
 3. Build API with `npm run build`; copy `src/db/migrations` to `dist/db/migrations` when packaging. Run `node dist/db/release.js` as a single serialized deployment command. It migrates and bootstraps the legitimate catalog/private initial operator, not gameplay history.
 4. Start API with `npm start`, and a separate service with `npm run start:worker` / `SERVICE_ROLE=worker`. Never let every API replica start its own timers. `infra/release/Dockerfile` is the source image definition; its context includes `contracts/network-v1.d.ts` from the shared package.

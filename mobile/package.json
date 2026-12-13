@@ -41,6 +41,7 @@
     "@expo/vector-icons": "^15.0.2",
     "@nanostores/react": "^1.1.0",
     "@react-native-google-signin/google-signin": "^16.1.2",
+    "@solana-mobile/mobile-wallet-adapter-protocol": "3.0.2",
     "@solana-mobile/seeker-connect-react-native": "^0.2.0",
     "@solana-mobile/skr-domain": "^1.1.1",
     "@solana-mobile/skr-genesis-token": "^1.0.1",

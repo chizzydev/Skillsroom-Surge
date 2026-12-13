@@ -10,7 +10,7 @@ A community can fund rewards for filling those gaps. When a player meets the req
 
 **You play the game in its own app. Surge brings the people together and handles the proof and reward.**
 
-[Download Android APK](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk) · [Getting started](docs/championship/JUDGE-QUICKSTART.md) · [How automatic rewards work](docs/championship/AUTONOMOUS-SETTLEMENT.md)
+[Watch final demo](https://youtube.com/shorts/cOkWdJHGWYc?feature=share) · [Download Android APK](https://github.com/chizzydev/Skillsroom-Surge/releases/latest/download/Skillsroom-Surge-Championship.apk) · [Getting started](docs/championship/JUDGE-QUICKSTART.md) · [How automatic rewards work](docs/championship/AUTONOMOUS-SETTLEMENT.md)
 
 ## How it works
 
